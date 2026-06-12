@@ -1,0 +1,947 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>学径 · App 交互原型 V1.2</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --paper:#FAF8F3; --surface:#FFFFFF; --surface-2:#F6F2EA;
+  --ink:#20242E; --ink-soft:#565B66; --ink-faint:#9A9EA8;
+  --line:#ECE6DB; --line-soft:#F3EEE5;
+  --amber:#DD9527; --amber-deep:#B0701A; --amber-wash:rgba(221,149,39,.18); --amber-line:rgba(221,149,39,.5);
+  --sage:#5E7A6B; --sage-wash:rgba(94,122,107,.14);
+  --danger:#C0584B;
+  --shadow-sm:0 1px 2px rgba(30,32,40,.05);
+  --shadow:0 1px 2px rgba(30,32,40,.04),0 10px 28px rgba(30,32,40,.07);
+  --shadow-lg:0 24px 60px rgba(30,32,40,.18);
+  --font-ui:"Inter","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  --font-read:"Songti SC","Noto Serif SC","STSong",Georgia,serif;
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{
+  font-family:var(--font-ui); color:var(--ink);
+  background:radial-gradient(1200px 600px at 50% -10%, #F0EADF 0%, rgba(240,234,223,0) 60%),linear-gradient(180deg,#EFE9DE 0%, #E7E0D3 100%);
+  min-height:100vh; padding:34px 16px 60px; display:flex; flex-direction:column; align-items:center;
+}
+.proto-head{text-align:center;margin-bottom:18px}
+.proto-head .mark{font-weight:700;letter-spacing:.5px;font-size:15px}
+.proto-head .mark span{color:var(--amber-deep)}
+.proto-head p{font-size:12.5px;color:#857F73;margin-top:4px}
+.nav{display:flex;flex-wrap:wrap;gap:7px;justify-content:center;max-width:600px;margin-bottom:22px}
+.nav button{font-family:var(--font-ui);font-size:12.5px;color:#6E6859;background:rgba(255,255,255,.55);border:1px solid rgba(0,0,0,.06);padding:7px 13px;border-radius:999px;cursor:pointer;transition:.18s}
+.nav button:hover{background:#fff;color:var(--ink)}
+.nav button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+
+.device{width:390px;height:838px;max-height:calc(100vh - 110px);max-height:calc(100dvh - 110px);background:#0C0D11;border-radius:50px;padding:11px;box-shadow:var(--shadow-lg),0 0 0 2px #1c1d22, inset 0 0 0 2px #2a2b30;position:relative}
+.screenwrap{position:relative;width:100%;height:100%;border-radius:39px;overflow:hidden;background:var(--paper)}
+.island{position:absolute;top:11px;left:50%;transform:translateX(-50%);width:104px;height:30px;background:#0C0D11;border-radius:18px;z-index:90}
+.statusbar{position:absolute;top:0;left:0;right:0;height:50px;display:flex;align-items:center;justify-content:space-between;padding:0 26px;z-index:85;font-size:13px;font-weight:600;pointer-events:none}
+.statusbar .battery{width:22px;height:11px;border:1.4px solid var(--ink);border-radius:3px;position:relative;opacity:.85}
+.statusbar .battery::after{content:"";position:absolute;left:1.5px;top:1.5px;bottom:1.5px;width:13px;background:var(--ink);border-radius:1px}
+.statusbar .battery::before{content:"";position:absolute;right:-3px;top:3px;height:5px;width:2px;background:var(--ink);border-radius:1px}
+
+.screen{position:absolute;inset:0;display:none;flex-direction:column;padding-top:50px;background:var(--paper)}
+.screen.active{display:flex;animation:fade .32s ease}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.body{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.body::-webkit-scrollbar{width:0}
+
+.topbar{display:flex;align-items:center;gap:12px;padding:6px 18px 12px}
+.iconbtn{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--surface);border:1px solid var(--line);cursor:pointer;flex:none;transition:.15s}
+.iconbtn:hover{background:var(--surface-2)}
+.iconbtn svg{width:17px;height:17px;stroke:var(--ink);fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.topbar .tt{font-size:16px;font-weight:600;letter-spacing:.2px}
+.topbar .tt small{display:block;font-weight:500;font-size:11.5px;color:var(--ink-faint);margin-top:1px}
+
+.primary{background:var(--ink);color:#fff;border:none;border-radius:14px;padding:14px;font-family:var(--font-ui);font-size:14px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;width:100%;transition:.18s}
+.primary:hover{transform:translateY(-1px)}
+.primary svg{width:16px;height:16px;stroke:var(--amber);fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- LOGIN ---------- */
+#login{align-items:stretch;justify-content:center;padding:50px 30px 40px;text-align:center}
+#login .lwrap{margin:auto;width:100%}
+#login .big{font-size:42px;font-weight:700;letter-spacing:1px}
+#login .big span{color:var(--amber-deep)}
+#login .tag{font-family:var(--font-read);font-size:15px;color:var(--ink-soft);margin-top:14px;line-height:1.6}
+#login .pathline{margin:30px auto 34px;width:160px;height:42px}
+#login .field{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 16px;font-size:14px;color:var(--ink-faint);text-align:left;margin-bottom:12px}
+#login .foot{margin-top:18px;font-size:12px;color:var(--ink-faint);line-height:1.7}
+#login .foot a{color:var(--amber-deep);text-decoration:none}
+
+/* ---------- HOME ---------- */
+.home-hd{padding:8px 22px 4px;display:flex;align-items:flex-start;justify-content:space-between}
+.home-hd .word{font-size:24px;font-weight:700;letter-spacing:.5px}
+.home-hd .word span{color:var(--amber-deep)}
+.home-hd .hi{font-size:13px;color:var(--ink-soft);margin-top:6px}
+.avatar{width:38px;height:38px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-weight:600;font-size:15px;cursor:pointer;flex:none}
+.section-label{font-size:11.5px;font-weight:600;letter-spacing:1.2px;color:var(--ink-faint);text-transform:uppercase;padding:20px 22px 10px}
+.space-card{margin:0 18px 13px;background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:17px 17px 15px;box-shadow:var(--shadow-sm);cursor:pointer;transition:.2s}
+.space-card:hover{transform:translateY(-2px);box-shadow:var(--shadow)}
+.space-card .row1{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.space-card .nm{font-size:16.5px;font-weight:600;letter-spacing:.2px}
+.tag{font-size:10.5px;font-weight:600;padding:3px 9px;border-radius:999px;white-space:nowrap;letter-spacing:.3px}
+.tag.career{background:var(--amber-wash);color:var(--amber-deep)}
+.tag.skill{background:#E9EFEA;color:var(--sage)}
+.tag.read{background:#ECEAF2;color:#5C5A86}
+.prog{display:flex;align-items:center;gap:9px;margin-top:14px}
+.bar{flex:1;height:6px;border-radius:99px;background:var(--line-soft);overflow:hidden}
+.bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--amber),var(--amber-deep))}
+.prog .n{font-size:11.5px;color:var(--ink-faint);font-feature-settings:"tnum"}
+.resume{display:flex;align-items:center;gap:7px;margin-top:13px;padding-top:13px;border-top:1px dashed var(--line)}
+.resume .dot{width:6px;height:6px;border-radius:50%;background:var(--amber);flex:none;box-shadow:0 0 0 4px var(--amber-wash)}
+.resume .txt{font-size:12.5px;color:var(--ink-soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.resume .txt b{color:var(--ink);font-weight:600}
+.resume .go{margin-left:auto;font-size:12px;font-weight:600;color:var(--amber-deep);flex:none}
+.newspace{margin:6px 18px 30px;border:1.5px dashed var(--line);border-radius:20px;padding:16px;display:flex;align-items:center;justify-content:center;gap:8px;color:var(--ink-soft);font-size:14px;font-weight:500;cursor:pointer;transition:.18s}
+.newspace:hover{border-color:var(--amber-line);color:var(--amber-deep);background:var(--surface)}
+
+/* empty home */
+.empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:0 38px}
+.empty .art{width:128px;height:104px;margin-bottom:8px}
+.empty h3{font-family:var(--font-read);font-size:21px;font-weight:600;margin-bottom:10px}
+.empty p{font-size:13.5px;color:var(--ink-soft);line-height:1.7;margin-bottom:26px}
+
+/* ---------- NEW SPACE (single adaptive input) ---------- */
+.ns-lead{padding:6px 22px 6px}
+.ns-lead h2{font-size:22px;font-weight:700;letter-spacing:.3px}
+.ns-lead p{font-size:13px;color:var(--ink-soft);margin-top:8px;line-height:1.65}
+.ns-box{margin:14px 18px 0;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:15px 16px;min-height:128px;font-family:var(--font-read);font-size:14.5px;line-height:1.75;color:var(--ink)}
+.ns-box .ph{color:var(--ink-faint)}
+.ns-eg{margin:12px 22px 0;font-size:11.5px;color:var(--ink-faint);line-height:1.6}
+.ns-eg b{color:var(--amber-deep);font-weight:600}
+/* clarify (merged follow-up) */
+.clarify{display:none;padding:4px 18px 0}
+.clarify.show{display:block;animation:fade .3s ease}
+.csum{background:var(--surface-2);border:1px solid var(--line);border-radius:14px;padding:13px 15px;font-family:var(--font-read);font-size:13.5px;line-height:1.7;color:var(--ink-soft);margin-bottom:14px}
+.csum .lbl{font-family:var(--font-ui);font-size:10.5px;font-weight:600;letter-spacing:.6px;color:var(--ink-faint);text-transform:uppercase;margin-bottom:6px}
+.bub{max-width:86%;font-size:13.5px;line-height:1.6;padding:12px 14px;border-radius:16px;margin-bottom:12px}
+.bub.ai{background:var(--surface);border:1px solid var(--line);border-bottom-left-radius:5px}
+.bub.ai .who{font-size:10.5px;font-weight:600;letter-spacing:.5px;color:var(--amber-deep);margin-bottom:5px;text-transform:uppercase}
+.bub.me{background:var(--ink);color:#fff;border-bottom-right-radius:5px;margin-left:auto}
+.ns-foot{padding:12px 18px 18px;border-top:1px solid var(--line);background:var(--paper)}
+
+/* ---------- CONFIRM ---------- */
+.cf-lead{padding:6px 22px 10px}
+.cf-lead h2{font-size:20px;font-weight:700}
+.cf-lead p{font-size:12.5px;color:var(--ink-soft);margin-top:6px;line-height:1.6}
+.cf-card{margin:0 18px 11px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px 15px}
+.cf-card .k{font-size:11px;font-weight:600;letter-spacing:.8px;color:var(--ink-faint);text-transform:uppercase;display:flex;align-items:center;justify-content:space-between}
+.cf-card .k .edit{color:var(--amber-deep);font-size:11px;letter-spacing:.2px;text-transform:none;cursor:pointer}
+.cf-card .v{font-size:14px;line-height:1.6;margin-top:7px}
+.cf-infer{margin:18px 18px 11px;background:linear-gradient(180deg,#FCF6EA,#FBF3E2);border:1px solid var(--amber-line);border-radius:16px;padding:15px}
+.cf-infer .hd{font-size:12px;font-weight:700;color:var(--amber-deep);display:flex;align-items:center;gap:7px}
+.cf-infer .it{display:flex;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px dashed var(--amber-line)}
+.cf-infer .it:last-of-type{border-bottom:0}
+.cf-infer .it .l{font-size:12.5px;color:var(--ink-soft)}
+.cf-infer .it .r{font-size:13px;font-weight:600;text-align:right}
+.cf-infer .it .r small{display:block;font-weight:400;color:var(--ink-faint);font-size:10.5px;margin-top:2px;max-width:150px}
+.cf-infer .corr{font-size:11px;color:var(--amber-deep);margin-top:10px;text-align:center;font-style:italic}
+
+/* ---------- PATH ---------- */
+.ph-hero{margin:2px 18px 6px;padding:0 4px}
+.ph-hero .meta{font-size:12.5px;color:var(--ink-soft);margin-top:2px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ph-resume{margin:14px 18px 6px;background:var(--ink);color:#fff;border-radius:16px;padding:14px 16px;display:flex;align-items:center;gap:12px;cursor:pointer;transition:.2s}
+.ph-resume:hover{transform:translateY(-1px)}
+.ph-resume .ic{width:38px;height:38px;border-radius:11px;background:rgba(255,255,255,.12);display:grid;place-items:center;flex:none}
+.ph-resume .ic svg{width:18px;height:18px;fill:var(--amber)}
+.ph-resume .l{flex:1}
+.ph-resume .l small{font-size:10.5px;color:rgba(255,255,255,.6);letter-spacing:.6px;text-transform:uppercase}
+.ph-resume .l div{font-size:13.5px;font-weight:600;margin-top:3px}
+.ph-resume .arr{color:rgba(255,255,255,.7);font-size:18px}
+.editbtn{margin:10px 18px 0;display:flex;justify-content:flex-end}
+.editbtn span{font-size:12px;color:var(--amber-deep);font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+.editbtn span svg{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.phase{margin:14px 18px 0}
+.phase .ph-h{display:flex;align-items:center;gap:10px;margin-bottom:4px}
+.phase .ph-h .idx{font-size:11px;font-weight:700;color:var(--amber-deep)}
+.phase .ph-h .nm{font-size:13.5px;font-weight:700;letter-spacing:.3px}
+.phase .ph-h .st{margin-left:auto;font-size:10.5px;color:var(--ink-faint)}
+.phase .line{margin-left:7px;border-left:1.5px solid var(--line);padding-left:18px;padding-top:8px;padding-bottom:4px}
+.unit{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:13px 14px;margin-bottom:9px;cursor:pointer;transition:.18s;display:flex;align-items:center;gap:10px}
+.unit:hover{border-color:var(--amber-line);transform:translateX(2px)}
+.unit::before{content:"";position:absolute;left:-25px;top:18px;width:11px;height:11px;border-radius:50%;background:var(--paper);border:2px solid var(--line)}
+.unit.done::before{background:var(--sage);border-color:var(--sage)}
+.unit.cur::before{background:var(--amber);border-color:var(--amber);box-shadow:0 0 0 4px var(--amber-wash)}
+.unit .uc{flex:1}
+.unit .ut{font-size:14px;font-weight:600;letter-spacing:.2px;display:flex;align-items:center;gap:7px}
+.unit .us{font-size:11.5px;color:var(--ink-faint);margin-top:5px}
+.unit .chk{width:16px;height:16px;flex:none}
+.unit.cur .ut{color:var(--amber-deep)}
+.locktag{font-size:10px;color:var(--ink-faint);background:var(--surface-2);padding:2px 8px;border-radius:99px;font-weight:500}
+.phase.locked .line .unit{opacity:.5}
+.phase.unlocked .ph-h .st{color:var(--sage)}
+/* edit mode */
+.path-editing .unit{cursor:default;padding-left:10px}
+.path-editing .unit:hover{transform:none;border-color:var(--line)}
+.u-handle,.u-del{display:none}
+.path-editing .u-handle{display:grid;place-items:center;width:22px;color:var(--ink-faint);cursor:grab}
+.path-editing .u-handle svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2}
+.path-editing .u-del{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:#FBEEEC;color:var(--danger);font-size:16px;cursor:pointer;flex:none}
+.path-editing .unit::before{display:none}
+.path-editing .add-unit{display:flex}
+.add-unit{display:none;align-items:center;justify-content:center;gap:7px;border:1.5px dashed var(--amber-line);border-radius:12px;padding:11px;color:var(--amber-deep);font-size:13px;font-weight:600;cursor:pointer;margin-top:2px}
+
+/* ---------- UNIT (reading) ---------- */
+.rd-body{padding:0 0 130px}
+.rd-head{padding:2px 24px 0}
+.rd-eyebrow{font-size:11px;font-weight:600;letter-spacing:1px;color:var(--amber-deep);text-transform:uppercase}
+.rd-title{font-family:var(--font-read);font-size:25px;font-weight:600;line-height:1.3;margin-top:9px;letter-spacing:.5px}
+.rd-guide{font-family:var(--font-read);font-size:14.5px;line-height:1.8;color:var(--ink-soft);margin-top:13px;padding-left:13px;border-left:2.5px solid var(--amber-line)}
+.rd-goals{margin:20px 24px 0;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 15px}
+.rd-goals .gh{font-size:11px;font-weight:700;letter-spacing:.6px;color:var(--ink-faint);text-transform:uppercase;margin-bottom:10px}
+.rd-goals .g{display:flex;gap:9px;align-items:flex-start;font-size:13px;line-height:1.5;margin-bottom:9px}
+.rd-goals .g:last-child{margin-bottom:0}
+.rd-goals .g .b{width:15px;height:15px;border-radius:5px;border:1.6px solid var(--amber-line);flex:none;margin-top:1px}
+.rd-section{padding:0 24px;margin-top:26px}
+.rd-h2{font-family:var(--font-read);font-size:18px;font-weight:600;letter-spacing:.4px;margin-bottom:12px}
+.para{font-family:var(--font-read);font-size:15.5px;line-height:1.92;color:#2B2F39;margin-bottom:15px;cursor:pointer;border-radius:6px;transition:background .15s;padding:2px 4px;margin-left:-4px;margin-right:-4px}
+.para:hover{background:rgba(221,149,39,.06)}
+.para .hl{background:var(--amber-wash);box-shadow:inset 0 -2px 0 var(--amber-line);border-radius:3px;padding:1px 2px;cursor:pointer}
+.rd-card{background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:13px 15px;margin:4px 0 16px;font-family:var(--font-read);font-size:14px;line-height:1.8;color:var(--ink-soft)}
+.rd-card b{color:var(--ink)}
+.tiphint{position:absolute;left:50%;transform:translateX(-50%);bottom:88px;z-index:30;background:rgba(32,36,46,.92);color:#fff;font-size:11.5px;padding:8px 14px;border-radius:99px;display:flex;align-items:center;gap:7px;box-shadow:var(--shadow);animation:floaty 2.6s ease-in-out infinite;pointer-events:none}
+.tiphint .pen{width:13px;height:13px;fill:var(--amber)}
+@keyframes floaty{0%,100%{transform:translateX(-50%) translateY(0)}50%{transform:translateX(-50%) translateY(-4px)}}
+.rd-foot{position:absolute;left:0;right:0;bottom:0;z-index:35;background:linear-gradient(180deg,rgba(250,248,243,0),var(--paper) 26%);padding:26px 18px 20px;display:flex;gap:10px}
+.btn-next{width:52px;border:1px solid var(--line);background:var(--surface);border-radius:14px;display:grid;place-items:center;cursor:pointer}
+.btn-next svg{width:18px;height:18px;stroke:var(--ink);fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- TASK unit ---------- */
+.tk-body{padding:0 0 40px}
+.tk-req{margin:18px 24px 0;background:var(--ink);color:#fff;border-radius:16px;padding:16px 17px}
+.tk-req .lb{font-size:10.5px;font-weight:600;letter-spacing:.8px;color:var(--amber);text-transform:uppercase;margin-bottom:8px}
+.tk-req .rq{font-family:var(--font-read);font-size:14.5px;line-height:1.7}
+.tk-task{margin:16px 24px 0;font-family:var(--font-read);font-size:15px;line-height:1.8;color:#2B2F39}
+.tk-paste{margin:14px 24px 0;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 15px;min-height:96px;font-family:var(--font-read);font-size:14px;color:var(--ink-faint);line-height:1.7}
+.tk-actions{margin:14px 24px 10px}
+
+/* ---------- ASK / REVIEW SHEET ---------- */
+.scrim{position:absolute;inset:0;background:rgba(20,22,28,.42);z-index:70;opacity:0;pointer-events:none;transition:.28s}
+.scrim.on{opacity:1;pointer-events:auto}
+.sheet{position:absolute;left:0;right:0;bottom:0;z-index:75;background:var(--paper);border-radius:26px 26px 0 0;box-shadow:0 -10px 40px rgba(20,22,28,.2);transform:translateY(100%);visibility:hidden;transition:transform .34s cubic-bezier(.32,.72,0,1),visibility 0s linear .34s;max-height:80%;display:flex;flex-direction:column}
+.sheet.on{transform:translateY(0);visibility:visible;transition:transform .34s cubic-bezier(.32,.72,0,1),visibility 0s}
+.sheet .grab{width:38px;height:4px;border-radius:99px;background:var(--line);margin:10px auto 4px;flex:none}
+.sheet .sh-h{display:flex;align-items:center;justify-content:space-between;padding:6px 20px 12px;flex:none}
+.sheet .sh-h .t{font-size:14px;font-weight:600}
+.sheet .sh-h .x{font-size:13px;color:var(--ink-faint);cursor:pointer}
+.sheet-scroll{overflow-y:auto;padding:0 20px}
+.sheet-scroll::-webkit-scrollbar{width:0}
+.quote{font-family:var(--font-read);font-size:13.5px;line-height:1.6;color:var(--ink-soft);background:var(--amber-wash);border-radius:12px;padding:11px 13px;border-left:3px solid var(--amber)}
+.chips{display:flex;gap:7px;flex-wrap:wrap;margin:14px 0 4px}
+.chip{font-size:12px;color:var(--ink-soft);background:var(--surface);border:1px solid var(--line);border-radius:99px;padding:7px 12px;cursor:pointer;transition:.15s}
+.chip:hover{border-color:var(--amber-line);color:var(--amber-deep);background:#fff}
+.qa{margin:16px 0 6px}
+.qa .q{display:flex;gap:8px;align-items:flex-start;margin-bottom:14px}
+.qa .q .av{width:24px;height:24px;border-radius:50%;background:var(--ink);color:#fff;font-size:11px;display:grid;place-items:center;flex:none;font-weight:600}
+.qa .q .qt{font-size:13.5px;line-height:1.6;font-weight:600;padding-top:3px}
+.qa .a{font-size:13.5px;line-height:1.78;color:#2B2F39}
+.qa .a p{margin-bottom:10px}
+.qa .a b{color:var(--ink)}
+.qa .a .mini{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.7;color:var(--ink-soft);margin:4px 0 10px}
+.sh-foot{flex:none;padding:12px 20px 18px;border-top:1px solid var(--line);background:var(--paper)}
+.sh-saved{font-size:11.5px;color:var(--sage);display:flex;align-items:center;gap:6px;margin-bottom:10px}
+.sh-saved svg{width:13px;height:13px;stroke:var(--sage);fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.ask-input{display:flex;align-items:center;gap:9px;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+.ask-input span{flex:1;font-size:13px;color:var(--ink-faint)}
+.ask-input .send{width:30px;height:30px;border-radius:50%;background:var(--amber);display:grid;place-items:center;flex:none}
+.ask-input .send svg{width:15px;height:15px;stroke:#fff;fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- QUESTION LOG ---------- */
+.ql-lead{padding:2px 22px 8px;display:flex;align-items:center;justify-content:space-between}
+.ql-lead p{font-size:12.5px;color:var(--ink-soft);line-height:1.6}
+.ql-toggle{font-size:11px;color:var(--ink-faint);cursor:pointer;border:1px dashed var(--line);padding:4px 9px;border-radius:99px;white-space:nowrap}
+.ql-item{margin:0 18px 11px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:15px 16px;cursor:pointer;transition:.18s}
+.ql-item:hover{box-shadow:var(--shadow-sm)}
+.ql-item .qq{font-size:14px;font-weight:600;line-height:1.5;display:flex;gap:9px;align-items:flex-start}
+.ql-item .qq .qm{color:var(--amber-deep);font-family:var(--font-read);font-size:17px;line-height:1;flex:none}
+.ql-item .meta{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:11px;color:var(--ink-faint)}
+.ql-item .meta .u{background:var(--surface-2);padding:3px 9px;border-radius:99px;color:var(--ink-soft);cursor:pointer;transition:.15s}
+.ql-item .meta .u:hover{background:var(--amber-wash);color:var(--amber-deep)}
+.ql-item .ans{font-size:13px;line-height:1.7;color:var(--ink-soft);margin-top:12px;padding-top:12px;border-top:1px dashed var(--line);display:none}
+.ql-item.open .ans{display:block;animation:fade .25s ease}
+.ql-item .more{font-size:11.5px;color:var(--amber-deep);margin-top:10px;font-weight:500}
+
+/* ---------- GRADUATE ---------- */
+#graduate .body{padding:0 0 30px}
+.gr-top{text-align:center;padding:28px 30px 6px}
+.gr-seal{width:74px;height:74px;margin:0 auto 16px}
+.gr-top .pre{font-size:12.5px;color:var(--ink-soft);letter-spacing:.5px}
+.gr-top .nm{font-family:var(--font-read);font-size:27px;font-weight:600;margin-top:8px;letter-spacing:.5px}
+.gr-stats{display:flex;margin:24px 24px 0;background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.gr-stats .s{flex:1;text-align:center;padding:16px 6px;border-right:1px solid var(--line)}
+.gr-stats .s:last-child{border-right:0}
+.gr-stats .s .num{font-size:22px;font-weight:700;color:var(--amber-deep)}
+.gr-stats .s .lab{font-size:11px;color:var(--ink-faint);margin-top:4px}
+.gr-line{font-family:var(--font-read);font-size:14.5px;line-height:1.8;color:var(--ink-soft);text-align:center;margin:22px 30px 0}
+.gr-acts{margin:26px 24px 0;display:flex;flex-direction:column;gap:10px}
+.gr-ghost{border:1px solid var(--line);background:var(--surface);border-radius:14px;padding:13px;font-size:13.5px;font-weight:600;color:var(--ink);text-align:center;cursor:pointer;transition:.15s}
+.gr-ghost:hover{border-color:var(--amber-line);color:var(--amber-deep)}
+
+/* ---------- ME ---------- */
+.me-card{margin:6px 18px 0;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:18px;display:flex;align-items:center;gap:14px}
+.me-card .av{width:52px;height:52px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-size:20px;font-weight:600;flex:none}
+.me-card .nm{font-size:17px;font-weight:600}
+.me-card .sub{font-size:12px;color:var(--ink-faint);margin-top:4px}
+.me-list{margin:18px 18px 0;background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.me-row{display:flex;align-items:center;gap:12px;padding:15px 16px;border-bottom:1px solid var(--line);font-size:14px;cursor:pointer}
+.me-row:last-child{border-bottom:0}
+.me-row .ic{width:20px;height:20px;stroke:var(--ink-soft);fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.me-row .arr{margin-left:auto;color:var(--ink-faint)}
+.me-row .soon{margin-left:auto;font-size:10.5px;color:var(--ink-faint);background:var(--surface-2);padding:2px 8px;border-radius:99px}
+.me-logout{margin:22px 18px;text-align:center;color:var(--danger);font-size:13.5px;font-weight:600;cursor:pointer;padding:13px;border:1px solid #F0DAD6;border-radius:14px}
+
+/* ---------- tabbar ---------- */
+.tabbar{flex:none;display:flex;border-top:1px solid var(--line);background:rgba(250,248,243,.92)}
+.tabbar .tb{flex:1;padding:11px 0 22px;display:flex;flex-direction:column;align-items:center;gap:4px;cursor:pointer;color:var(--ink-faint)}
+.tabbar .tb svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.tabbar .tb span{font-size:10px;font-weight:500}
+.tabbar .tb.on{color:var(--amber-deep)}
+
+/* ---------- overlays: generate + done ---------- */
+.modal-scrim{position:absolute;inset:0;z-index:95;background:rgba(20,22,28,.5);display:none;align-items:center;justify-content:center;padding:30px}
+.modal-scrim.on{display:flex;animation:fade .25s ease}
+.gen-card{background:var(--paper);border-radius:22px;padding:30px 26px;text-align:center;width:100%;max-width:300px}
+.gen-card .spin{width:50px;height:50px;margin:0 auto 18px;position:relative}
+.gen-card .spin svg{width:100%;height:100%;animation:rot 1.4s linear infinite}
+@keyframes rot{to{transform:rotate(360deg)}}
+.gen-card .gt{font-size:14.5px;font-weight:600;margin-bottom:14px}
+.gen-lines{text-align:left;font-family:var(--font-read);font-size:13px;line-height:1.7;color:var(--ink-soft)}
+.gen-lines .gl{opacity:0;transform:translateY(4px);animation:rise .5s ease forwards}
+@keyframes rise{to{opacity:1;transform:none}}
+.cursor{display:inline-block;width:7px;height:15px;background:var(--amber);vertical-align:-2px;margin-left:2px;animation:blink .9s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+
+.done-card{background:var(--paper);border-radius:22px;padding:28px 24px;text-align:center;width:100%;max-width:300px;animation:pop .35s cubic-bezier(.34,1.56,.64,1)}
+@keyframes pop{from{transform:scale(.9);opacity:0}to{transform:none;opacity:1}}
+.done-card .ring{width:62px;height:62px;border-radius:50%;background:var(--sage-wash);display:grid;place-items:center;margin:0 auto 16px}
+.done-card .ring svg{width:30px;height:30px;stroke:var(--sage);fill:none;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.done-card .ring.gold{background:var(--amber-wash)}
+.done-card .ring.gold svg{stroke:var(--amber-deep)}
+.done-card .dt{font-size:17px;font-weight:700}
+.done-card .ds{font-size:13px;color:var(--ink-soft);margin-top:8px;line-height:1.6}
+.done-card .dp{margin:16px 0 4px;display:flex;align-items:center;gap:9px}
+.done-card .dnext{margin-top:18px}
+
+/* ---------- bottom menu sheet ---------- */
+.menu{position:absolute;left:0;right:0;bottom:0;z-index:80;background:var(--paper);border-radius:24px 24px 0 0;box-shadow:0 -10px 40px rgba(20,22,28,.2);transform:translateY(100%);visibility:hidden;transition:transform .3s cubic-bezier(.32,.72,0,1),visibility 0s linear .3s;padding:8px 16px calc(16px + env(safe-area-inset-bottom))}
+.menu.on{transform:translateY(0);visibility:visible;transition:transform .3s cubic-bezier(.32,.72,0,1),visibility 0s}
+.menu .grab{width:38px;height:4px;border-radius:99px;background:var(--line);margin:8px auto 10px}
+.menu .mtitle{font-size:11px;font-weight:600;letter-spacing:.6px;color:var(--ink-faint);text-transform:uppercase;padding:6px 6px 4px}
+.menu .mrow{display:flex;align-items:center;gap:13px;padding:15px 8px;font-size:14.5px;border-bottom:1px solid var(--line-soft);cursor:pointer}
+.menu .mrow:last-child{border-bottom:0}
+.menu .mrow svg{width:19px;height:19px;stroke:var(--ink-soft);fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.menu .mrow.danger{color:var(--danger)}
+.menu .mrow.danger svg{stroke:var(--danger)}
+.menu .mcancel{text-align:center;font-size:14px;font-weight:600;color:var(--ink-soft);padding:14px;margin-top:6px;cursor:pointer}
+
+/* invite */
+.invite-card{margin:18px 18px 0;background:linear-gradient(180deg,#FCF6EA,#FBF3E2);border:1px solid var(--amber-line);border-radius:18px;padding:16px}
+.invite-card .ic-h{font-size:14px;font-weight:700;color:var(--amber-deep);display:flex;align-items:center;justify-content:space-between}
+.invite-card .ic-left{font-size:11px;font-weight:600;background:var(--surface);color:var(--amber-deep);padding:3px 9px;border-radius:99px;border:1px solid var(--amber-line)}
+.invite-card .ic-sub{font-size:12px;color:var(--ink-soft);margin-top:7px;line-height:1.6}
+.code-row{display:flex;align-items:center;gap:9px;margin-top:11px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:11px 13px}
+.code-row .code{font-family:var(--font-ui);font-size:14px;font-weight:600;letter-spacing:1.5px}
+.code-row .cstate{font-size:11px;color:var(--ink-faint)}
+.code-row .cbtn{margin-left:auto;font-size:12px;font-weight:600;color:var(--amber-deep);cursor:pointer;background:var(--amber-wash);padding:6px 13px;border-radius:99px;border:none;font-family:var(--font-ui)}
+.code-row.used{opacity:.6}
+.code-row.used .code{text-decoration:line-through;color:var(--ink-faint)}
+.invite-card .ic-note{font-size:11px;color:var(--ink-faint);margin-top:11px;line-height:1.6}
+.invite-card .ic-toggle{font-size:11px;color:var(--amber-deep);cursor:pointer;margin-top:11px;text-align:center;border-top:1px dashed var(--amber-line);padding-top:11px}
+.invitee-view{display:none;text-align:center;padding:8px 6px 2px}
+.invitee-view .ivt{font-size:13px;color:var(--ink-soft);line-height:1.7}
+.invite-card.invitee .seed-view{display:none}
+.invite-card.invitee .invitee-view{display:block}
+/* qr + limit modal */
+.qr-card{background:var(--paper);border-radius:22px;padding:26px 24px;text-align:center;width:100%;max-width:300px;position:relative}
+.qr-x{position:absolute;top:13px;right:16px;font-size:23px;color:var(--ink-faint);cursor:pointer;line-height:1}
+.qr-title{font-size:17px;font-weight:700}
+.qr-sub{font-size:12.5px;color:var(--ink-soft);margin-top:8px;line-height:1.6}
+.qr-code{width:170px;height:170px;margin:18px auto 14px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:13px;box-shadow:var(--shadow-sm)}
+.qr-code svg{width:100%;height:100%;display:block}
+.qr-id{font-size:13px;font-weight:600}
+.qr-hint{font-size:11.5px;color:var(--ink-faint);margin-top:6px;line-height:1.5}
+.limit-card{background:var(--paper);border-radius:22px;padding:28px 24px;text-align:center;width:100%;max-width:300px;animation:pop .35s cubic-bezier(.34,1.56,.64,1)}
+.limit-card .lc-ic{width:54px;height:54px;border-radius:50%;background:var(--amber-wash);display:grid;place-items:center;margin:0 auto 16px}
+.limit-card .lc-ic svg{width:26px;height:26px;stroke:var(--amber-deep);fill:none;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
+.lc-title{font-size:16px;font-weight:700}
+.lc-body{font-size:13px;color:var(--ink-soft);margin-top:10px;line-height:1.7;margin-bottom:18px}
+.lc-ghost{margin-top:12px;font-size:13px;color:var(--ink-soft);cursor:pointer}
+.foot-note{margin-top:26px;font-size:11.5px;color:#8B8576;text-align:center;max-width:400px;line-height:1.7}
+.foot-note b{color:#6E6859}
+@media(max-width:480px){
+  body{padding:10px 6px 22px}
+  .proto-head{margin-bottom:6px}
+  .proto-head .mark{font-size:13.5px}
+  .proto-head p{font-size:11px;margin-top:2px}
+  .nav{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;gap:6px;margin:0 auto 8px;max-width:96vw;padding-bottom:5px;scrollbar-width:none}
+  .nav::-webkit-scrollbar{display:none}
+  .nav button{flex:none;white-space:nowrap;font-size:11.5px;padding:6px 11px}
+  .device{width:calc(100vw - 12px);max-width:400px;height:calc(100vh - 92px);height:calc(100dvh - 92px);min-height:500px;transform:none;padding:8px;border-radius:42px}
+  .screenwrap{border-radius:34px}
+}
+</style>
+</head>
+<body>
+
+<div class="proto-head">
+  <div class="mark">学<span>径</span> · App 交互原型 V1.2</div>
+  <p>可点击走查 · 示例空间「AI 产品经理转型」</p>
+</div>
+
+<div class="nav" id="nav">
+  <button data-go="login">登录</button>
+  <button data-go="homeEmpty">首页·空</button>
+  <button data-go="home" class="on">首页</button>
+  <button data-go="newspace">新建空间</button>
+  <button data-go="confirm">理解确认</button>
+  <button data-go="path">学习路径</button>
+  <button data-go="unit">单元学习</button>
+  <button data-go="task">实操作业</button>
+  <button data-go="ask">问 AI</button>
+  <button data-go="qlog">提问记录</button>
+  <button data-go="graduate">空间结业</button>
+  <button data-go="me">我的</button>
+</div>
+
+<div class="device">
+  <div class="island"></div>
+  <div class="screenwrap">
+    <div class="statusbar"><span>9:41</span><span style="display:flex;gap:5px;align-items:center"><span style="font-size:11px">●●●</span><span class="battery"></span></span></div>
+
+    <!-- ===== LOGIN ===== -->
+    <section class="screen" id="login">
+      <div class="lwrap">
+        <div class="big">学<span>径</span></div>
+        <div class="tag">把 AI 学习,<br>变成一条看得见的路。</div>
+        <svg class="pathline" viewBox="0 0 160 42" fill="none">
+          <path d="M6 34 Q40 6 78 26 T154 14" stroke="var(--amber)" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="2 7"/>
+          <circle cx="6" cy="34" r="4" fill="var(--ink)"/>
+          <path d="M150 8l8 6-8 6z" fill="var(--amber-deep)"/>
+        </svg>
+        <div class="field">输入邀请码</div>
+        <button class="primary" onclick="go('homeEmpty')">进入</button>
+        <div class="foot">内测中,凭邀请码使用<br>还没有? <a onclick="openQR()" style="cursor:pointer">申请内测名额</a></div>
+      </div>
+    </section>
+
+    <!-- ===== HOME EMPTY ===== -->
+    <section class="screen" id="homeEmpty">
+      <div class="home-hd"><div><div class="word">学<span>径</span></div><div class="hi">你好,欢迎来到学径。</div></div><div class="avatar" onclick="go('me')">A</div></div>
+      <div class="empty">
+        <svg class="art" viewBox="0 0 128 104" fill="none">
+          <path d="M14 86 Q40 40 64 62 T114 26" stroke="var(--amber-line)" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="3 8"/>
+          <circle cx="14" cy="86" r="6" fill="var(--ink)"/>
+          <circle cx="64" cy="62" r="4.5" fill="#fff" stroke="var(--amber)" stroke-width="2.4"/>
+          <path d="M108 20l12 6-12 6z" fill="var(--amber-deep)"/>
+          <path d="M112 16v20" stroke="var(--amber-deep)" stroke-width="2.4" stroke-linecap="round"/>
+        </svg>
+        <h3>从一个目标开始</h3>
+        <p>告诉我你想学什么,我会为你定制一条专属路径。喜欢的话,可以同时学很多个。</p>
+        <button class="primary" onclick="go('newspace')"><span style="font-size:17px;line-height:1;color:var(--amber)">＋</span> 创建第一个学习空间</button>
+      </div>
+    </section>
+
+    <!-- ===== HOME ===== -->
+    <section class="screen active" id="home">
+      <div class="body">
+        <div class="home-hd"><div><div class="word">学<span>径</span></div><div class="hi">晚上好,Aiyo。今天想推进哪一个?</div></div><div class="avatar" onclick="go('me')">A</div></div>
+        <div class="section-label">我的学习空间</div>
+
+        <div class="space-card" onclick="go('path')">
+          <div class="row1"><div class="nm">AI 产品经理转型</div><div class="tag career">知识职业型</div></div>
+          <div class="prog"><div class="bar"><i style="width:21%"></i></div><div class="n">5 / 24</div></div>
+          <div class="resume"><div class="dot"></div><div class="txt">继续学习 · <b>RAG 与微调:如何选型</b></div><div class="go">继续 →</div></div>
+        </div>
+        <div class="space-card" onclick="go('path')">
+          <div class="row1"><div class="nm">钢琴入门</div><div class="tag skill">技能练习型</div></div>
+          <div class="prog"><div class="bar"><i style="width:17%"></i></div><div class="n">3 / 18</div></div>
+          <div class="resume"><div class="dot"></div><div class="txt">继续学习 · <b>右手音阶:C 大调指法</b></div><div class="go">继续 →</div></div>
+        </div>
+        <div class="space-card" onclick="go('path')">
+          <div class="row1"><div class="nm">阳明心学</div><div class="tag read">思辨阅读型</div></div>
+          <div class="prog"><div class="bar"><i style="width:13%"></i></div><div class="n">2 / 15</div></div>
+          <div class="resume"><div class="dot"></div><div class="txt">继续学习 · <b>「知行合一」的本义</b></div><div class="go">继续 →</div></div>
+        </div>
+        <div class="newspace" onclick="spaceLimit()"><span style="font-size:18px;line-height:1">＋</span> 新建学习空间</div>
+      </div>
+    </section>
+
+    <!-- ===== NEW SPACE (single adaptive input) ===== -->
+    <section class="screen" id="newspace">
+      <div class="topbar"><div class="iconbtn" onclick="go('home')"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></div><div class="tt">新建学习空间</div></div>
+      <div class="body">
+        <div class="ns-lead">
+          <h2>你想学什么?</h2>
+          <p>一句话或一段话都行——说说你想学的、现在的基础、想达到什么程度、大概多少时间。说得越多,我问得越少。</p>
+        </div>
+        <div class="ns-box" id="nsBox"><span class="ph">例如:我想转型做 AI 产品经理。做了 8 年 PM,需求和项目都熟,但大模型技术没碰过。希望 3 个月能独立写出 AI 产品的 PRD,每周大概能学 8 小时…</span></div>
+        <div class="ns-eg">💡 不用一次说全,缺的部分我会接着问你。</div>
+
+        <!-- merged follow-up (appears after submit) -->
+        <div class="clarify" id="clarify">
+          <div class="csum"><div class="lbl">你说的</div>我想转型做 AI 产品经理,8 年 PM 经验,大模型技术没碰过,想 3 个月独立产出 PRD。</div>
+          <div class="bub ai"><div class="who">学径</div>清楚了。最后一个问题:你更喜欢哪种讲法——偏案例实操,还是偏原理推导?</div>
+          <div class="bub me">案例实操,别太多纯理论。</div>
+          <div class="bub ai"><div class="who">学径</div>好,我对你的情况已经有完整了解了。先把我的理解整理给你确认。</div>
+        </div>
+      </div>
+      <div class="ns-foot" id="nsFoot"><button class="primary" id="nsBtn" onclick="nsSubmit()">开始规划</button></div>
+    </section>
+
+    <!-- ===== CONFIRM ===== -->
+    <section class="screen" id="confirm">
+      <div class="topbar"><div class="iconbtn" onclick="go('newspace')"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></div><div class="tt">AI 对你的理解<small>确认无误后生成学习路径</small></div></div>
+      <div class="body">
+        <div class="cf-lead"><h2>这是我对你的理解</h2><p>看看哪里说得不准,点「修改」随时纠正我——确认后我会据此定制路径。</p></div>
+        <div class="cf-card"><div class="k">学习目标 <span class="edit">修改</span></div><div class="v">3 个月内能独立产出 AI 产品 PRD,并能初步判断技术可行性。</div></div>
+        <div class="cf-card"><div class="k">起点水平 <span class="edit">修改</span></div><div class="v">8 年产品经理经验,熟悉需求分析与项目管理;未接触过大模型技术。</div></div>
+        <div class="cf-card"><div class="k">可投入时间 <span class="edit">修改</span></div><div class="v">每周约 8 小时,工作日晚间为主,周末半天。</div></div>
+        <div class="cf-card"><div class="k">讲解偏好 <span class="edit">修改</span></div><div class="v">案例驱动、联系实际工作;不喜欢纯理论堆砌。</div></div>
+        <div class="cf-infer">
+          <div class="hd"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#B0701A" stroke-width="2"><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2Z"/><path d="M9 21h6"/></svg> 我的推断,请纠正我</div>
+          <div class="it"><div class="l">学习类型</div><div class="r">知识职业型<small>目标是职业能力、需落地到工作</small></div></div>
+          <div class="it"><div class="l">建议节奏</div><div class="r">每周 2 个单元<small>按你的时间约 12 周完成</small></div></div>
+          <div class="it"><div class="l">起步深度</div><div class="r">进阶<small>有扎实产品功底,可跳过最基础铺垫</small></div></div>
+          <div class="corr">推断不准? 点一下即可改</div>
+        </div>
+        <div style="padding:8px 18px 26px"><button class="primary" onclick="genThen('正在为你规划学习路径…',['梳理你的目标与起点…','按知识职业型搭建能力阶梯…','排布 3 个阶段 · 24 个单元…'],'path')"><svg><path d="M5 12l5 5L20 7"/></svg> 确认,生成学习路径</button></div>
+      </div>
+    </section>
+
+    <!-- ===== PATH ===== -->
+    <section class="screen" id="path">
+      <div class="topbar"><div class="iconbtn" onclick="go('home')"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></div><div class="tt" style="flex:1">AI 产品经理转型</div><div class="iconbtn" onclick="openSettings()"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="5" r="1.3"/><circle cx="12" cy="19" r="1.3"/></svg></div></div>
+      <div class="body" id="pathBody">
+        <div class="ph-hero"><div class="meta"><span class="tag career">知识职业型</span><span id="progMeta">整体进度 5 / 24 · 约 12 周</span></div></div>
+        <div class="ph-resume" onclick="go('unit')"><div class="ic"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></div><div class="l"><small>继续学习</small><div>阶段二 · RAG 与微调:如何选型</div></div><div class="arr">›</div></div>
+        <div class="editbtn"><span onclick="toggleEdit()"><svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg><span id="editLabel">编辑路径</span></span></div>
+
+        <div class="phase">
+          <div class="ph-h"><span class="idx">01</span><span class="nm">阶段一 · 看懂大模型在做什么</span><span class="st">已完成</span></div>
+          <div class="line">
+            <div class="unit done"><div class="u-handle"><svg viewBox="0 0 24 24"><path d="M4 9h16M4 15h16"/></svg></div><div class="uc"><div class="ut">语言模型是怎么"预测"的</div><div class="us">已完成 · 提了 2 个问题</div></div><svg class="chk" viewBox="0 0 24 24" fill="none" stroke="#5E7A6B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg><div class="u-del">–</div></div>
+            <div class="unit done"><div class="u-handle"><svg viewBox="0 0 24 24"><path d="M4 9h16M4 15h16"/></svg></div><div class="uc"><div class="ut">Token 与上下文窗口</div><div class="us">已完成</div></div><svg class="chk" viewBox="0 0 24 24" fill="none" stroke="#5E7A6B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg><div class="u-del">–</div></div>
+            <div class="unit done"><div class="u-handle"><svg viewBox="0 0 24 24"><path d="M4 9h16M4 15h16"/></svg></div><div class="uc"><div class="ut">能力与边界:它擅长与不擅长什么</div><div class="us">已完成</div></div><svg class="chk" viewBox="0 0 24 24" fill="none" stroke="#5E7A6B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg><div class="u-del">–</div></div>
+            <div class="add-unit"><span style="font-size:16px">＋</span> 添加单元</div>
+          </div>
+        </div>
+
+        <div class="phase">
+          <div class="ph-h"><span class="idx">02</span><span class="nm">阶段二 · 把能力变成产品方案</span><span class="st">进行中</span></div>
+          <div class="line">
+            <div class="unit done"><div class="u-handle"><svg viewBox="0 0 24 24"><path d="M4 9h16M4 15h16"/></svg></div><div class="uc"><div class="ut">提示词工程:产品视角的关键</div><div class="us">已完成 · 提了 3 个问题</div></div><svg class="chk" viewBox="0 0 24 24" fill="none" stroke="#5E7A6B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg><div class="u-del">–</div></div>
+            <div class="unit done"><div class="u-handle"><svg viewBox="0 0 24 24"><path d="M4 9h16M4 15h16"/></svg></div><div class="uc"><div class="ut">检索增强(RAG)是什么</div><div class="us">已完成</div></div><svg class="chk" viewBox="0 0 24 24" fill="none" stroke="#5E7A6B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg><div class="u-del">–</div></div>
+            <div class="unit cur" id="unitRAG" onclick="go('unit')"><div class="u-handle"><svg viewBox="0 0 24 24"><path d="M4 9h16M4 15h16"/></svg></div><div class="uc"><div class="ut">RAG 与微调:如何选型</div><div class="us">学习中 · 上次读到「成本与维护」一节</div></div><div class="u-del">–</div></div>
+            <div class="unit" id="unitTask" onclick="enterTask()"><div class="u-handle"><svg viewBox="0 0 24 24"><path d="M4 9h16M4 15h16"/></svg></div><div class="uc"><div class="ut">给一个真实需求写技术方案</div><div class="us">实操作业 · 未开始</div></div><div class="u-del">–</div></div>
+            <div class="add-unit"><span style="font-size:16px">＋</span> 添加单元</div>
+          </div>
+        </div>
+
+        <div class="phase locked" id="phase3">
+          <div class="ph-h"><span class="idx">03</span><span class="nm">阶段三 · 独立产出一份 AI 产品 PRD</span><span class="st"><span class="locktag" id="p3lock">未解锁</span></span></div>
+          <div class="line">
+            <div class="unit"><div class="uc"><div class="ut">AI 产品 PRD 的结构差异</div><div class="us" id="p3u1">完成阶段二后开启</div></div></div>
+            <div class="unit"><div class="uc"><div class="ut">评估指标:怎么定义"做得好"</div><div class="us">完成阶段二后开启</div></div></div>
+          </div>
+        </div>
+        <div style="height:14px"></div>
+      </div>
+      <div class="tabbar"><div class="tb on"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg><span>路径</span></div><div class="tb" onclick="go('qlog')"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z"/></svg><span>提问记录</span></div></div>
+    </section>
+
+    <!-- ===== UNIT (reading) ===== -->
+    <section class="screen" id="unit">
+      <div class="topbar"><div class="iconbtn" onclick="go('path')"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></div><div class="tt" style="flex:1;font-size:14px">阶段二 · 第 3 单元</div><div class="iconbtn" onclick="openUnitMenu()"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="5" r="1.3"/><circle cx="12" cy="19" r="1.3"/></svg></div></div>
+      <div class="body rd-body">
+        <div class="rd-head">
+          <div class="rd-eyebrow">知识职业型 · 概念 + 案例</div>
+          <div class="rd-title">RAG 与微调:如何选型</div>
+          <div class="rd-guide">上一单元你已经知道 RAG 是什么。这一单元解决一个真实产品决策:当你想让 AI "懂"你的业务,到底该用检索增强,还是该微调一个模型? 我们用你熟悉的产品权衡视角来拆。</div>
+        </div>
+        <div class="rd-goals"><div class="gh">学完本单元你将能够</div>
+          <div class="g"><div class="b"></div>用一句话说清 RAG 与微调各自解决什么问题</div>
+          <div class="g"><div class="b"></div>面对一个需求,判断该走哪条路(或都不走)</div>
+          <div class="g"><div class="b"></div>在 PRD 里把这个技术选择讲清楚、讲对</div>
+        </div>
+        <div class="rd-section">
+          <div class="rd-h2">一、先把两件事分清楚</div>
+          <p class="para" onclick="ask('很多人把 RAG 和微调当成"二选一",其实它们解决的是不同层面的问题。')">很多人把 RAG 和微调当成"二选一",其实它们解决的是<span class="hl" onclick="event.stopPropagation();ask('为什么说它们解决的是不同层面的问题?')">不同层面的问题</span>。把这一点想清楚,后面的选型就不再纠结。</p>
+          <p class="para" onclick="ask('RAG 像给模型配一个随身资料库:回答前先查你的知识库,再带着材料作答。')"><b>RAG</b> 像是给模型配一个"随身资料库":回答前先去你的知识库里查相关内容,再带着这些材料作答。模型本身没变,变的是"它手边有什么资料"。</p>
+          <p class="para" onclick="ask('微调像送模型去专门进修:用你的数据再训练一遍,把风格或专业判断长进它的能力里。')"><b>微调</b>则像送模型去"专门进修":用你的数据再训练一遍,把某种风格、格式或专业判断"长"进它的能力里。模型本身被改变了。</p>
+          <div class="rd-card">一个类比:RAG 是<b>开卷考试</b>——答题时能翻书;微调是<b>考前集训</b>——把知识变成肌肉记忆。开卷适合"资料常变、要有出处";集训适合"题型固定、要答得又快又像行家"。</div>
+        </div>
+        <div class="rd-section">
+          <div class="rd-h2">二、什么时候选哪个</div>
+          <p class="para" onclick="ask('当核心诉求是基于最新私有资料准确回答时,几乎总是先考虑 RAG。')">当你的核心诉求是"基于最新的、私有的资料准确回答"——比如客服要引用最新政策、助手要查公司文档——几乎总是<b>先考虑 RAG</b>。资料更新只需改知识库,不用重训模型。</p>
+          <p class="para" onclick="ask('当诉求是稳定的风格、格式或专业判断,且数据相对固定,微调更划算。')">当诉求是稳定的<b>风格、格式或专业判断</b>,而且这些不太会天天变,<b>微调</b>更划算。</p>
+        </div>
+        <div class="rd-section">
+          <div class="rd-h2">三、成本与维护</div>
+          <p class="para" onclick="ask('从维护成本看,RAG 的账通常更好算。')">从产品维护成本看,RAG 的"账"通常更好算:知识库是你能直接看见、直接改的资产,出了错能定位到具体文档。微调一旦效果不对,排查和重训的成本要高得多。</p>
+        </div>
+      </div>
+      <div class="tiphint"><svg class="pen" viewBox="0 0 24 24"><path d="M12 19l7-7-3-3-7 7v3h3z"/></svg>点按段落,或划线选中文字 → 问 AI</div>
+      <div class="rd-foot">
+        <button class="primary" style="flex:1" onclick="markDone('reading')"><svg><path d="M5 12l5 5L20 7"/></svg>标记学完</button>
+        <div class="btn-next" onclick="enterTask()"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></div>
+      </div>
+    </section>
+
+    <!-- ===== TASK unit ===== -->
+    <section class="screen" id="task">
+      <div class="topbar"><div class="iconbtn" onclick="go('path')"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></div><div class="tt" style="flex:1;font-size:14px">阶段二 · 第 4 单元</div><div class="iconbtn" onclick="openUnitMenu()"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="5" r="1.3"/><circle cx="12" cy="19" r="1.3"/></svg></div></div>
+      <div class="body tk-body">
+        <div class="rd-head" style="padding-bottom:0">
+          <div class="rd-eyebrow">实操作业 · 综合应用</div>
+          <div class="rd-title">给一个真实需求写技术方案</div>
+          <div class="rd-guide">把这一阶段学到的,用在一个真实需求上,做一次技术选型判断——就像写在 PRD 里那样。</div>
+        </div>
+        <div class="tk-req"><div class="lb">需求</div><div class="rq">给公司内部做一个「政策问答助手」:员工能问最新的报销、考勤政策,要求回答准确、可溯源,而政策每个月都会更新。</div></div>
+        <div class="tk-task">请判断这个需求该用 <b>RAG</b>、<b>微调</b>,还是两者都用,并用 3–4 句写清你的理由,就像写在 PRD 的「技术方案」一节里。</div>
+        <div class="tk-paste">在这里写下你的方案…</div>
+        <div class="tk-actions" style="display:flex;gap:10px">
+          <button class="gr-ghost" style="flex:1;display:flex;align-items:center;justify-content:center;gap:7px" onclick="reviewWork()">请 AI 点评</button>
+          <button class="primary" style="flex:1" onclick="submitTask()"><svg><path d="M5 12l5 5L20 7"/></svg> 标记学完</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== QUESTION LOG ===== -->
+    <section class="screen" id="qlog">
+      <div class="topbar"><div class="iconbtn" onclick="go('path')"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></div><div class="tt" style="flex:1">提问记录<small id="qlSub">AI 产品经理转型 · 共 8 条</small></div></div>
+      <div class="body">
+        <div class="ql-lead"><p>你在学习中问过的问题都在这里,随时回看。</p><span class="ql-toggle" onclick="toggleQLEmpty()" id="qlToggle">看空状态</span></div>
+        <div id="qlFull">
+          <div class="ql-item open" onclick="this.classList.toggle('open')">
+            <div class="qq"><span class="qm">"</span>为什么说它们解决的是不同层面的问题?</div>
+            <div class="meta"><span class="u" onclick="event.stopPropagation();go('unit')">RAG 与微调:如何选型 ↩</span><span>· 刚刚</span></div>
+            <div class="ans">因为 RAG 改变的是"模型手边有什么资料",微调改变的是"模型本身的能力"。前者作用在<b>输入层</b>,后者作用在<b>模型层</b>。所以它们不冲突,真实产品里也常常一起用……</div>
+            <div class="more">收起 ▲</div>
+          </div>
+          <div class="ql-item" onclick="this.classList.toggle('open')">
+            <div class="qq"><span class="qm">"</span>RAG 的知识库具体长什么样? 是数据库吗?</div>
+            <div class="meta"><span class="u" onclick="event.stopPropagation();go('unit')">检索增强(RAG)是什么 ↩</span><span>· 2 天前</span></div>
+            <div class="ans">可以理解成一个"可被语义检索的资料库"。它通常不是传统关系型数据库,而是把文档切片后存进向量库……</div>
+            <div class="more">展开看回答 ▾</div>
+          </div>
+          <div class="ql-item" onclick="this.classList.toggle('open')">
+            <div class="qq"><span class="qm">"</span>这段能联系我做过的需求文档讲讲吗?</div>
+            <div class="meta"><span class="u" onclick="event.stopPropagation();go('unit')">提示词工程:产品视角的关键 ↩</span><span>· 4 天前</span></div>
+            <div class="ans">当然。你以前写 PRD 时会定义"输入—处理—输出",提示词工程其实是同一种思维……</div>
+            <div class="more">展开看回答 ▾</div>
+          </div>
+          <div style="height:20px"></div>
+        </div>
+        <div id="qlEmpty" style="display:none">
+          <div class="empty" style="padding:50px 40px 0">
+            <svg class="art" viewBox="0 0 128 104" fill="none" style="width:96px;height:80px"><path d="M30 78a2 2 0 0 1-2-2V34a6 6 0 0 1 6-6h60a6 6 0 0 1 6 6v30a6 6 0 0 1-6 6H50z" stroke="var(--amber-line)" stroke-width="2.4"/><path d="M52 44h28M52 54h18" stroke="var(--amber-line)" stroke-width="2.4" stroke-linecap="round"/></svg>
+            <h3>还没有提问</h3>
+            <p>读到不懂的地方,划线或点段落问我——你问过的都会汇总到这里。</p>
+          </div>
+        </div>
+      </div>
+      <div class="tabbar"><div class="tb" onclick="go('path')"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg><span>路径</span></div><div class="tb on"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z"/></svg><span>提问记录</span></div></div>
+    </section>
+
+    <!-- ===== GRADUATE ===== -->
+    <section class="screen" id="graduate">
+      <div class="topbar"><div class="iconbtn" onclick="go('path')"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></div><div class="tt">空间结业</div></div>
+      <div class="body">
+        <div class="gr-top">
+          <svg class="gr-seal" viewBox="0 0 74 74" fill="none"><circle cx="37" cy="37" r="34" fill="var(--amber-wash)" stroke="var(--amber)" stroke-width="2"/><path d="M24 37l9 9 17-18" stroke="var(--amber-deep)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <div class="pre">你完成了</div>
+          <div class="nm">AI 产品经理转型</div>
+        </div>
+        <div class="gr-stats">
+          <div class="s"><div class="num">24</div><div class="lab">单元学完</div></div>
+          <div class="s"><div class="num">18</div><div class="lab">次提问</div></div>
+          <div class="s"><div class="num">11</div><div class="lab">周</div></div>
+        </div>
+        <div class="gr-line">从「语言模型怎么预测」一路走到「独立写出 AI 产品 PRD」,你把整条路走完了。</div>
+        <div class="gr-acts">
+          <div class="gr-ghost" onclick="go('qlog')">回顾你问过的 18 个问题 →</div>
+          <button class="primary" onclick="go('newspace')"><span style="font-size:16px;color:var(--amber)">＋</span> 开启新的学习目标</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== ME ===== -->
+    <section class="screen" id="me">
+      <div class="topbar"><div class="iconbtn" onclick="go('home')"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></div><div class="tt">我的</div></div>
+      <div class="body">
+        <div class="me-card"><div class="av">A</div><div><div class="nm">Aiyo</div><div class="sub">内测用户 · 邀请码 LX-2026</div></div></div>
+
+        <div class="invite-card" id="inviteCard">
+          <div class="seed-view">
+            <div class="ic-h">邀请好友 <span class="ic-left" id="seatLeft">还剩 2 个名额</span></div>
+            <div class="ic-sub">把名额送给想一起学的朋友,每个码仅限 1 人使用。</div>
+            <div class="code-row"><span class="code">LX-7K2A</span><span class="cstate">待使用</span><button class="cbtn" onclick="copyCode(this)">复制</button></div>
+            <div class="code-row"><span class="code">LX-9QP3</span><span class="cstate">待使用</span><button class="cbtn" onclick="copyCode(this)">复制</button></div>
+            <div class="code-row used"><span class="code">LX-4MZ1</span><span class="cstate">已被「小明」激活</span></div>
+            <div class="ic-note">被你邀请的好友各有 1 个名额可继续邀请,逐层递减;总人数由内测名额上限兜底。</div>
+          </div>
+          <div class="invitee-view"><div class="ivt">你是受邀加入的内测用户 🌱<br>你有 <b>1 个</b>邀请名额,可以分享给一位好友。</div></div>
+          <div class="ic-toggle" onclick="toggleInvitee()" id="inviteeToggle">原型:看受邀用户视角</div>
+        </div>
+
+        <div class="me-list">
+          <div class="me-row"><svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg> 学习提醒 <span class="soon">即将上线</span></div>
+          <div class="me-row"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1l2-1.6-2-3.4-2.4 1a7 7 0 0 0-1.7-1l-.3-2.5H9.5l-.3 2.5a7 7 0 0 0-1.7 1l-2.4-1-2 3.4L5 11a7 7 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.3 2.5h4.9l.3-2.5a7 7 0 0 0 1.7-1l2.4 1 2-3.4-2-1.6a7 7 0 0 0 .1-1z"/></svg> 通用设置 <span class="arr">›</span></div>
+          <div class="me-row"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg> 关于学径 <span class="arr">›</span></div>
+          <div class="me-row"><svg class="ic" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z"/></svg> 帮助与反馈 <span class="arr">›</span></div>
+        </div>
+        <div class="me-logout" onclick="go('login')">退出登录</div>
+      </div>
+    </section>
+
+    <!-- ===== ASK / REVIEW SHEET ===== -->
+    <div class="scrim" id="scrim" onclick="closeSheet()"></div>
+    <div class="sheet" id="sheet">
+      <div class="grab"></div>
+      <div class="sh-h"><div class="t" id="sheetTitle">问 AI</div><div class="x" onclick="closeSheet()">关闭</div></div>
+      <div class="sheet-scroll">
+        <div class="quote" id="askQuote">很多人把 RAG 和微调当成"二选一",其实它们解决的是不同层面的问题。</div>
+        <div class="chips" id="askChips">
+          <div class="chip" onclick="presetAsk(this)">展开讲讲</div>
+          <div class="chip" onclick="presetAsk(this)">举个例子</div>
+          <div class="chip" onclick="presetAsk(this)">联系我的背景</div>
+          <div class="chip" onclick="presetAsk(this)">太难了,简单点</div>
+        </div>
+        <div class="qa" id="askQA" style="display:none">
+          <div class="q"><div class="av">你</div><div class="qt" id="askQText">为什么说它们解决的是不同层面的问题?</div></div>
+          <div class="a" id="askAText">
+            <p>好问题。关键在于它们作用的"位置"不同:</p>
+            <div class="mini"><b>RAG</b> 动的是模型的<b>输入</b>——回答前临时塞给它资料,模型本身没变。<br><b>微调</b> 动的是模型<b>本身</b>——用数据重新训练,把能力"长"进参数里。</div>
+            <p>用你熟悉的产品视角看:RAG 像给系统接了个<b>外部数据源</b>,微调像<b>改了系统内核</b>。真实项目里两者常常叠加。</p>
+          </div>
+        </div>
+      </div>
+      <div class="sh-foot">
+        <div class="sh-saved" id="askSaved" style="display:none"><svg viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg> <span id="savedText">已存入「提问记录」</span></div>
+        <div class="ask-input"><span id="askPh">接着问,或换个问法…</span><div class="send" onclick="presetAsk(null)"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div></div>
+      </div>
+    </div>
+
+    <!-- ===== bottom menus ===== -->
+    <div class="scrim" id="menuScrim" onclick="closeMenus()"></div>
+    <div class="menu" id="settingsMenu">
+      <div class="grab"></div>
+      <div class="mtitle">空间设置 · AI 产品经理转型</div>
+      <div class="mrow"><svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg> 重命名空间</div>
+      <div class="mrow"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg> 重新访谈(将重置学习路径)</div>
+      <div class="mrow danger"><svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg> 删除空间</div>
+      <div class="mcancel" onclick="closeMenus()">取消</div>
+    </div>
+    <div class="menu" id="unitMenu">
+      <div class="grab"></div>
+      <div class="mtitle">单元 · RAG 与微调:如何选型</div>
+      <div class="mrow"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg> 重新生成本单元</div>
+      <div class="mrow"><svg viewBox="0 0 24 24"><path d="M4 7h16M7 12h10M10 17h4"/></svg> 换一种讲法</div>
+      <div class="mrow"><svg viewBox="0 0 24 24"><path d="M12 3v18M5 8l7-5 7 5"/></svg> 调整难度</div>
+      <div class="mcancel" onclick="closeMenus()">取消</div>
+    </div>
+
+    <!-- ===== generate + done overlays ===== -->
+    <div class="modal-scrim" id="genScrim">
+      <div class="gen-card">
+        <div class="spin"><svg viewBox="0 0 50 50" fill="none"><circle cx="25" cy="25" r="20" stroke="var(--line)" stroke-width="4"/><path d="M25 5a20 20 0 0 1 20 20" stroke="var(--amber)" stroke-width="4" stroke-linecap="round"/></svg></div>
+        <div class="gt" id="genTitle">正在生成…</div>
+        <div class="gen-lines" id="genLines"></div>
+      </div>
+    </div>
+    <div class="modal-scrim" id="doneScrim">
+      <div class="done-card" id="doneCard"></div>
+    </div>
+
+    <!-- ===== invite QR (申请内测 · 小号) ===== -->
+    <div class="modal-scrim" id="qrScrim">
+      <div class="qr-card">
+        <div class="qr-x" onclick="closeModal('qrScrim')">×</div>
+        <div class="qr-title">加我微信,领内测码</div>
+        <div class="qr-sub">内测名额人工发放。加我时说一句你想学什么,我直接发你——也方便你随时反馈。</div>
+        <div class="qr-code"><svg id="qrSvg" viewBox="0 0 148 148"></svg></div>
+        <div class="qr-id">微信号:xuejing_neice(内测专用小号)</div>
+        <div class="qr-hint">长按识别二维码,或搜索微信号添加</div>
+      </div>
+    </div>
+
+    <!-- ===== space limit ===== -->
+    <div class="modal-scrim" id="limitScrim">
+      <div class="limit-card">
+        <div class="lc-ic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="15" width="7" height="5" rx="1.5"/><path d="M17.5 14.5v6M14.5 17.5h6"/></svg></div>
+        <div class="lc-title">内测期最多 3 个学习空间</div>
+        <div class="lc-body">先专注当下的 3 个吧,正式版会放开。想换个方向? 可以先归档或删掉一个。</div>
+        <button class="primary" onclick="closeModal('limitScrim')">知道了</button>
+        <div class="lc-ghost" onclick="closeModal('limitScrim');go('home')">去管理我的空间</div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<div class="foot-note">
+  这是交互走查原型,内容为示例、AI 回答为预置。可点顶部标签跳到任意页面。试试这些动态环节:<b>登录</b>页点「申请内测名额」看小号二维码;<b>新建空间</b>点「开始规划」看自适应追问;<b>理解确认</b>点确认看路径<b>生成中</b>;<b>单元学习</b>点段落问 AI、点「标记学完」看完成反馈;<b>首页</b>已有 3 个空间,再点「新建」会看到上限提示;<b>我的</b>页有「邀请好友」名额(可切换受邀用户视角);<b>实操作业</b>提交看 AI 点评;完成阶段二即解锁阶段三。
+</div>
+
+<script>
+  function setNav(id){document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.go===id));}
+  function closeAllInstant(){
+    ['scrim','sheet','menuScrim','settingsMenu','unitMenu','genScrim','doneScrim','qrScrim','limitScrim'].forEach(id=>{
+      const el=document.getElementById(id); if(!el)return;
+      const t=el.style.transition; el.style.transition='none';
+      el.classList.remove('on');
+      void el.offsetWidth;        // 强制重排,跳过过渡
+      el.style.transition=t;
+    });
+  }
+  function go(id){
+    if(id==='ask'){ go('unit'); setTimeout(()=>ask('很多人把 RAG 和微调当成"二选一",其实它们解决的是不同层面的问题。'),140); setNav('ask'); return; }
+    closeAllInstant();
+    document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
+    const el=document.getElementById(id); if(el){el.classList.add('active'); el.querySelector('.body')?.scrollTo(0,0); el.scrollTo&&el.scrollTo(0,0);}
+    setNav(id);
+    if(id==='newspace') resetNew();
+  }
+  document.querySelectorAll('#nav button').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go)));
+
+  /* ---- new space adaptive flow ---- */
+  function resetNew(){document.getElementById('clarify').classList.remove('show');document.getElementById('nsBtn').textContent='开始规划';document.getElementById('nsBtn').setAttribute('onclick','nsSubmit()');}
+  function nsSubmit(){
+    document.getElementById('clarify').classList.add('show');
+    const btn=document.getElementById('nsBtn');
+    btn.textContent='查看 AI 对你的理解'; btn.setAttribute('onclick',"go('confirm')");
+    document.getElementById('clarify').scrollIntoView({behavior:'smooth',block:'center'});
+  }
+
+  /* ---- ask sheet ---- */
+  const sheet=document.getElementById('sheet'), scrim=document.getElementById('scrim');
+  function ask(text){
+    document.getElementById('sheetTitle').textContent='问 AI';
+    document.getElementById('askChips').style.display='flex';
+    document.getElementById('askPh').textContent='接着问,或换个问法…';
+    document.getElementById('savedText').textContent='已存入「提问记录」';
+    document.getElementById('askQuote').textContent=text||'';
+    document.getElementById('askQText').textContent='为什么说它们解决的是不同层面的问题?';
+    document.getElementById('askAText').innerHTML='<p>好问题。关键在于它们作用的"位置"不同:</p><div class="mini"><b>RAG</b> 动的是模型的<b>输入</b>——回答前临时塞给它资料,模型本身没变。<br><b>微调</b> 动的是模型<b>本身</b>——用数据重新训练,把能力"长"进参数里。</div><p>用你熟悉的产品视角看:RAG 像给系统接了个<b>外部数据源</b>,微调像<b>改了系统内核</b>。真实项目里两者常常叠加。</p>';
+    document.getElementById('askQA').style.display='none';
+    document.getElementById('askSaved').style.display='none';
+    scrim.classList.add('on'); sheet.classList.add('on');
+  }
+  function presetAsk(chip){
+    if(chip){const t=chip.textContent.trim();document.getElementById('askQText').textContent=t==='展开讲讲'?'能就这段展开讲讲吗?':t==='举个例子'?'能举个具体例子吗?':t==='联系我的背景'?'能联系我做 PM 的经验讲讲吗?':'太难了,能简单点说吗?';}
+    document.getElementById('askQA').style.display='block';
+    document.getElementById('askSaved').style.display='flex';
+    document.getElementById('askQA').scrollIntoView({behavior:'smooth',block:'nearest'});
+  }
+  function reviewWork(){
+    document.getElementById('sheetTitle').textContent='AI 点评 · 你的方案';
+    document.getElementById('askChips').style.display='none';
+    document.getElementById('askPh').textContent='想再追问,继续输入…';
+    document.getElementById('savedText').textContent='点评已存入「提问记录」';
+    document.getElementById('askQuote').textContent='我的方案:用 RAG。政策每月更新,知识库改起来方便,而且能给出处,满足可溯源。';
+    document.getElementById('askQA').style.display='block';
+    document.getElementById('askQText').textContent='请 AI 点评这份方案';
+    document.getElementById('askAText').innerHTML='<p><b>方向判断对了 👍</b> 选 RAG 的两条理由都说到点上:政策<b>常更新</b>→ 改知识库即可;要<b>可溯源</b>→ RAG 能带出处。这正是 RAG 的典型场景。</p><div class="mini">可以再补一点的地方:政策有时会有<b>新旧版本冲突</b>,PRD 里值得加一句"如何保证检索到的是当前生效版本"(比如按生效日期过滤)。这会让方案更扎实。</div><p>按你写 PRD 的习惯,把这句补进「技术方案」一节就很完整了。</p>';
+    document.getElementById('askSaved').style.display='flex';
+    scrim.classList.add('on'); sheet.classList.add('on');
+  }
+  function closeSheet(){sheet.classList.remove('on');scrim.classList.remove('on');}
+
+  /* ---- menus ---- */
+  const menuScrim=document.getElementById('menuScrim');
+  function openSettings(){menuScrim.classList.add('on');document.getElementById('settingsMenu').classList.add('on');}
+  function openUnitMenu(){menuScrim.classList.add('on');document.getElementById('unitMenu').classList.add('on');}
+  function closeMenus(){menuScrim.classList.remove('on');document.getElementById('settingsMenu').classList.remove('on');document.getElementById('unitMenu').classList.remove('on');}
+
+  /* ---- path edit mode ---- */
+  let editing=false;
+  function toggleEdit(){editing=!editing;document.getElementById('pathBody').classList.toggle('path-editing',editing);document.getElementById('editLabel').textContent=editing?'完成':'编辑路径';}
+
+  /* ---- generate overlay ---- */
+  const genScrim=document.getElementById('genScrim');
+  function genThen(title,lines,next){
+    document.getElementById('genTitle').textContent=title;
+    const box=document.getElementById('genLines'); box.innerHTML='';
+    lines.forEach((l,i)=>{const d=document.createElement('div');d.className='gl';d.style.animationDelay=(i*0.5)+'s';d.innerHTML=l+(i===lines.length-1?'<span class="cursor"></span>':'');box.appendChild(d);});
+    genScrim.classList.add('on');
+    setTimeout(()=>{genScrim.classList.remove('on');go(next);},lines.length*500+700);
+  }
+  function enterTask(){
+    document.getElementById('genTitle').textContent='正在为你生成这一单元…';
+    const box=document.getElementById('genLines'); box.innerHTML='';
+    ['读取你的学习档案与上下文…','按「实操作业」类型组织内容…','结合你的 PM 背景设计需求…'].forEach((l,i)=>{const d=document.createElement('div');d.className='gl';d.style.animationDelay=(i*0.5)+'s';d.innerHTML=l+(i===2?'<span class="cursor"></span>':'');box.appendChild(d);});
+    genScrim.classList.add('on');
+    setTimeout(()=>{genScrim.classList.remove('on');go('task');},2200);
+  }
+
+  /* ---- mark done ---- */
+  const doneScrim=document.getElementById('doneScrim');
+  function markDone(kind){
+    const card=document.getElementById('doneCard');
+    if(kind==='reading'){
+      card.innerHTML='<div class="ring"><svg viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg></div><div class="dt">本单元已完成</div><div class="ds">进度更新到 6 / 24 · 阶段二还剩 1 个单元</div><div class="dp"><div class="bar"><i style="width:25%"></i></div><div class="n">6 / 24</div></div><button class="primary dnext" onclick="afterReadingDone()">下一个:实操作业 →</button>';
+    }
+    doneScrim.classList.add('on');
+  }
+  function afterReadingDone(){
+    doneScrim.classList.remove('on');
+    // mark RAG unit as done on the path
+    const u=document.getElementById('unitRAG');u.classList.remove('cur');u.classList.add('done');u.querySelector('.us').textContent='已完成 · 提了 1 个问题';
+    document.getElementById('progMeta').textContent='整体进度 6 / 24 · 约 12 周';
+    enterTask();
+  }
+  function submitTask(){
+    const card=document.getElementById('doneCard');
+    card.innerHTML='<div class="ring gold"><svg viewBox="0 0 24 24"><path d="M12 2l2.4 7.4H22l-6 4.6 2.3 7.4-6.3-4.6L5.7 21 8 14 2 9.4h7.6z"/></svg></div><div class="dt">阶段二 · 完成!</div><div class="ds">你已能把大模型能力变成产品方案。<br><b>阶段三已解锁</b>:独立产出一份 AI 产品 PRD。</div><button class="primary dnext" onclick="unlockPhase3()">去阶段三 →</button>';
+    doneScrim.classList.add('on');
+  }
+  function unlockPhase3(){
+    doneScrim.classList.remove('on');
+    const p3=document.getElementById('phase3');p3.classList.remove('locked');p3.classList.add('unlocked');
+    document.getElementById('p3lock').textContent='已解锁';
+    document.getElementById('p3u1').textContent='可以开始';
+    document.getElementById('progMeta').textContent='整体进度 7 / 24 · 约 11 周';
+    go('path');
+  }
+
+  /* ---- question log empty toggle ---- */
+  let qlEmpty=false;
+  function toggleQLEmpty(){
+    qlEmpty=!qlEmpty;
+    document.getElementById('qlFull').style.display=qlEmpty?'none':'block';
+    document.getElementById('qlEmpty').style.display=qlEmpty?'block':'none';
+    document.getElementById('qlToggle').textContent=qlEmpty?'看有内容':'看空状态';
+    document.getElementById('qlSub').textContent=qlEmpty?'AI 产品经理转型 · 还没有提问':'AI 产品经理转型 · 共 8 条';
+  }
+
+  /* ---- 初始化:确保所有弹窗在加载时为关闭态 ---- */
+  closeAllInstant();
+
+  /* ---- 邀请 / 内测 相关 ---- */
+  function openModal(id){closeAllInstant();document.getElementById(id).classList.add('on');}
+  function closeModal(id){document.getElementById(id).classList.remove('on');}
+  function openQR(){drawQR();openModal('qrScrim');}
+  function spaceLimit(){openModal('limitScrim');}
+  function copyCode(btn){const o=btn.textContent;btn.textContent='已复制';btn.style.background='var(--sage-wash)';btn.style.color='var(--sage)';setTimeout(()=>{btn.textContent=o;btn.style.background='';btn.style.color='';},1300);}
+  let inviteeMode=false;
+  function toggleInvitee(){
+    inviteeMode=!inviteeMode;
+    document.getElementById('inviteCard').classList.toggle('invitee',inviteeMode);
+    document.getElementById('inviteeToggle').textContent=inviteeMode?'原型:看种子用户视角':'原型:看受邀用户视角';
+  }
+  /* 仿真二维码(仅示意,不可扫) */
+  function drawQR(){
+    const svg=document.getElementById('qrSvg');const N=25,cell=148/N;
+    const fin=(ox,oy)=>{let r='';r+=`<rect x="${ox*cell}" y="${oy*cell}" width="${cell*7}" height="${cell*7}" rx="3" fill="var(--ink)"/>`;r+=`<rect x="${(ox+1)*cell}" y="${(oy+1)*cell}" width="${cell*5}" height="${cell*5}" rx="2" fill="#fff"/>`;r+=`<rect x="${(ox+2)*cell}" y="${(oy+2)*cell}" width="${cell*3}" height="${cell*3}" rx="1.5" fill="var(--ink)"/>`;return r;};
+    const inFin=(x,y)=>((x<8&&y<8)||(x>N-9&&y<8)||(x<8&&y>N-9));
+    let d='';
+    for(let y=0;y<N;y++)for(let x=0;x<N;x++){if(inFin(x,y))continue;if(((x*7+y*13+(x^y)*5)%3)===0)d+=`<rect x="${x*cell+0.4}" y="${y*cell+0.4}" width="${cell*0.84}" height="${cell*0.84}" rx="1" fill="var(--ink)"/>`;}
+    svg.innerHTML=d+fin(0,0)+fin(N-7,0)+fin(0,N-7);
+  }
+</script>
+</body>
+</html>
