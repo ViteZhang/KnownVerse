@@ -8,6 +8,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { WebBadge } from '@/components/web-badge';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { isSupabaseConfigured, supabaseUrlForDisplay } from '@/lib/supabase';
 
 function getDevMenuHint() {
   if (Platform.OS === 'web') {
@@ -52,6 +53,25 @@ export default function HomeScreen() {
           <HintRow
             title="Fresh start"
             hint={<ThemedText type="code">npm run reset-project</ThemedText>}
+          />
+        </ThemedView>
+
+        <ThemedView type="backgroundElement" style={styles.stepContainer}>
+          <HintRow
+            title="Supabase"
+            hint={
+              <ThemedText type="small">
+                {isSupabaseConfigured ? '✅ 已配置' : '⚠️ 未配置 .env'}
+              </ThemedText>
+            }
+          />
+          <HintRow
+            title="URL"
+            hint={
+              <ThemedText type="code">
+                {supabaseUrlForDisplay || '(empty)'}
+              </ThemedText>
+            }
           />
         </ThemedView>
 
