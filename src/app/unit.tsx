@@ -12,7 +12,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Markdown from 'react-native-markdown-display';
 
-import { askAI, genUnit } from '@/lib/ai';
+import { askAI, genUnit, genUnitStream } from '@/lib/ai';
 import { ensureTestSession } from '@/lib/auth';
 import {
   fetchQuestions,
@@ -255,28 +255,53 @@ export default function UnitScreen() {
     setGenerating(true);
     setGenError(null);
     setPersistWarn(false);
+    // 清空内容，准备逐块填充（§6.6 流式）。
+    setUnit((prev) =>
+      prev && prev.id === u.id ? { ...prev, content: [] } : prev,
+    );
 
-    const r = await genUnit(u.space_id, u.id);
-    if (r.error !== null) {
-      setGenError(r.error);
-      setGenerating(false);
+    // 流式：每收到一个块就 append，逐段冒出。
+    let r = await genUnitStream(u.space_id, u.id, (block) => {
+      setUnit((prev) => {
+        if (!prev || prev.id !== u.id) return prev;
+        return { ...prev, content: [...(prev.content ?? []), block] };
+      });
+    });
+
+    // 流式一个块都没拿到 → 回退一次性生成（兼容不支持流式的环境）。
+    if (r.blocks.length === 0 && r.error !== null) {
+      const one = await genUnit(u.space_id, u.id);
+      if (one.error === null) {
+        setUnit((prev) =>
+          prev && prev.id === u.id
+            ? { ...prev, content: one.content }
+            : prev,
+        );
+        r = { blocks: one.content, error: null };
+      }
+    }
+
+    setGenerating(false);
+
+    if (r.blocks.length === 0) {
+      setGenError(r.error ?? '内容生成失败，请稍后重试。');
       return;
     }
 
-    // 先在内存里渲染让用户立刻能读（即使随后固化失败也不丢内容，§2 第 5 步）。
+    // 有内容可读了，标记 learning。
     setUnit((prev) =>
-      prev && prev.id === u.id
-        ? { ...prev, content: r.content, status: 'learning' }
-        : prev,
+      prev && prev.id === u.id ? { ...prev, status: 'learning' } : prev,
     );
-    setGenerating(false);
 
-    // 固化写回（§6.4）；失败只给非阻塞提示。
-    const p = await persistUnitContent(u.id, r.content);
-    setPersistWarn(!p.ok);
-
-    // 顺手记一条底账（可选）。
-    void logUnitGenerated(u.space_id, u.id);
+    if (r.error === null) {
+      // 完整 → 固化（§6.4）+ 底账。
+      const p = await persistUnitContent(u.id, r.blocks);
+      setPersistWarn(!p.ok);
+      void logUnitGenerated(u.space_id, u.id);
+    } else {
+      // 流中断但已有部分块：不固化，提示下次重新生成（不丢已渲染内容）。
+      setPersistWarn(true);
+    }
   }, []);
 
   const load = useCallback(async () => {
@@ -483,15 +508,7 @@ export default function UnitScreen() {
               </Text>
             )}
 
-            {generating ? (
-              <View style={styles.genBox}>
-                <ActivityIndicator color={Reader.amberDeep} />
-                <Text style={styles.genTitle}>正在为你生成这一单元…</Text>
-                <Text style={styles.genHint}>
-                  AI 正在按你的学习目标和职业背景定制内容,约需十几秒。
-                </Text>
-              </View>
-            ) : genError ? (
+            {genError ? (
               <View style={styles.genBox}>
                 <Text style={styles.emptyTitle}>生成失败</Text>
                 <Text style={styles.emptyHint}>{genError}</Text>
@@ -501,11 +518,8 @@ export default function UnitScreen() {
                   <Text style={styles.retryBtnText}>点此重试</Text>
                 </Pressable>
               </View>
-            ) : blocks.length === 0 ? (
-              <Text style={styles.emptyText}>
-                这条单元的 content 为空(可能还没生成)。
-              </Text>
-            ) : (
+            ) : blocks.length > 0 ? (
+              // 已有块：逐段渲染；仍在生成时底部挂一个「正在生成…」脚注。
               <>
                 {blocks.map((block, i) => (
                   <Block
@@ -516,8 +530,30 @@ export default function UnitScreen() {
                     onSelect={onSelectBlock}
                   />
                 ))}
-                <Text style={styles.tapHint}>点击段落或卡片即可向 AI 提问</Text>
+                {generating ? (
+                  <View style={styles.genFooter}>
+                    <ActivityIndicator color={Reader.amberDeep} size="small" />
+                    <Text style={styles.genFooterText}>正在生成…</Text>
+                  </View>
+                ) : (
+                  <Text style={styles.tapHint}>
+                    点击段落或卡片即可向 AI 提问
+                  </Text>
+                )}
               </>
+            ) : generating ? (
+              // 还没有任何块：大 spinner。
+              <View style={styles.genBox}>
+                <ActivityIndicator color={Reader.amberDeep} />
+                <Text style={styles.genTitle}>正在为你生成这一单元…</Text>
+                <Text style={styles.genHint}>
+                  AI 正在按你的学习目标和职业背景定制内容,内容会逐段出现。
+                </Text>
+              </View>
+            ) : (
+              <Text style={styles.emptyText}>
+                这条单元的 content 为空(可能还没生成)。
+              </Text>
             )}
           </View>
         )}
@@ -1170,6 +1206,20 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 11,
     marginBottom: 12,
+  },
+
+  // 流式生成时的底部脚注
+  genFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 16,
+    paddingVertical: 8,
+  },
+  genFooterText: {
+    fontFamily: sans,
+    fontSize: 13,
+    color: Reader.inkFaint,
   },
 
   // 生成中 / 生成失败

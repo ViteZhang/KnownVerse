@@ -71,6 +71,128 @@ async function callLLM(opts: {
   return data?.choices?.[0]?.message?.content ?? '';
 }
 
+// 流式版 callLLM：逐段 yield 模型输出的文本增量（解析 OpenAI 兼容的 SSE）。
+async function* streamLLM(opts: {
+  messages: ChatMessage[];
+  tier?: Tier;
+  json?: boolean;
+}): AsyncGenerator<string> {
+  const { messages, tier = 'light', json = false } = opts;
+  const apiKey = Deno.env.get('OPENAI_API_KEY');
+  if (!apiKey) throw new Error('缺少 secret OPENAI_API_KEY');
+
+  const body: Record<string, unknown> = {
+    model: MODELS[tier],
+    messages,
+    stream: true,
+  };
+  if (json) body.response_format = { type: 'json_object' };
+
+  const resp = await fetch(`${BASE_URL}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  if (!resp.ok || !resp.body) {
+    const detail = resp.body ? await resp.text() : '';
+    throw new Error(`LLM 流式调用失败 ${resp.status}: ${detail}`);
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line.startsWith('data:')) continue;
+      const payload = line.slice(5).trim();
+      if (payload === '[DONE]') return;
+      try {
+        const j = JSON.parse(payload);
+        const delta = j?.choices?.[0]?.delta?.content;
+        if (typeof delta === 'string' && delta) yield delta;
+      } catch {
+        // 不完整的 SSE 片段，忽略
+      }
+    }
+  }
+}
+
+// 增量块提取器：喂入文本增量，吐出 content 数组里「已闭合」的块对象。
+// 用括号深度状态机扫描 {"content":[ {…},{…} ]}，每当一个数组元素对象闭合即产出。
+function makeBlockExtractor() {
+  let buf = '';
+  let i = 0;
+  let started = false; // 已进入 content 数组
+  let inObj = false;
+  let depth = 0;
+  let objStart = -1;
+  let inStr = false;
+  let esc = false;
+  let finished = false;
+
+  return function push(chunk: string): any[] {
+    buf += chunk;
+    const out: any[] = [];
+    if (finished) return out;
+
+    if (!started) {
+      const a = buf.indexOf('[');
+      if (a < 0) return out;
+      started = true;
+      i = a + 1;
+    }
+
+    for (; i < buf.length; i++) {
+      const ch = buf[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') {
+        inStr = true;
+        continue;
+      }
+      if (!inObj) {
+        if (ch === '{') {
+          inObj = true;
+          depth = 1;
+          objStart = i;
+        } else if (ch === ']') {
+          finished = true;
+          break;
+        }
+      } else {
+        if (ch === '{') depth++;
+        else if (ch === '}') {
+          depth--;
+          if (depth === 0) {
+            const sub = buf.slice(objStart, i + 1);
+            try {
+              out.push(JSON.parse(sub));
+            } catch {
+              // 该对象暂不可解析（不应发生，因已闭合），跳过
+            }
+            inObj = false;
+            objStart = -1;
+          }
+        }
+      }
+    }
+    return out;
+  };
+}
+
 // ── 读学习档案 static（施工 §3.1）。用 service-role 直读，绕过 RLS ──────
 // SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY 由 Supabase 自动注入到函数环境，
 // 无需手动设 secret。
@@ -336,13 +458,57 @@ Deno.serve(async (req) => {
             }
           }
 
-          // 2) 组装提示词 → strong 档 + JSON 模式生成。
+          // 2) 组装提示词。
           const messages = buildGenUnitMessages({
             profileStatic,
             unitTitle: unit.title ?? '(未命名单元)',
             phaseTitle,
             prevUnitTitle,
           });
+
+          // 2a) 流式（§6.6）：边收 token 边增量解析块，以 NDJSON 逐块推给客户端。
+          if (body?.stream === true) {
+            const extract = makeBlockExtractor();
+            const stream = new ReadableStream({
+              async start(controller) {
+                const enc = new TextEncoder();
+                try {
+                  for await (const delta of streamLLM({
+                    tier: 'strong',
+                    json: true,
+                    messages,
+                  })) {
+                    for (const b of extract(delta)) {
+                      if (
+                        b &&
+                        typeof b.type === 'string' &&
+                        ALLOWED_BLOCK_TYPES.includes(b.type)
+                      ) {
+                        controller.enqueue(
+                          enc.encode(JSON.stringify({ block: b }) + '\n'),
+                        );
+                      }
+                    }
+                  }
+                  controller.enqueue(enc.encode(JSON.stringify({ done: true }) + '\n'));
+                } catch (e) {
+                  console.error('[gen_unit stream] 失败:', e);
+                  controller.enqueue(
+                    enc.encode(
+                      JSON.stringify({ error: '内容生成失败,请稍后重试。' }) + '\n',
+                    ),
+                  );
+                } finally {
+                  controller.close();
+                }
+              },
+            });
+            return new Response(stream, {
+              headers: { ...CORS, 'Content-Type': 'application/x-ndjson' },
+            });
+          }
+
+          // 2b) 非流式：一次性生成（保留为回退）。
           const raw = await callLLM({ tier: 'strong', json: true, messages });
 
           // 3) 解析校验块数组。
