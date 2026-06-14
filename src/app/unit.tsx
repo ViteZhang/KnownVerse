@@ -12,7 +12,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Markdown from 'react-native-markdown-display';
 
-import { askAI } from '@/lib/ai';
+import { askAI, genUnit } from '@/lib/ai';
 import { ensureTestSession } from '@/lib/auth';
 import {
   fetchQuestions,
@@ -20,7 +20,13 @@ import {
   saveQuestion,
 } from '@/lib/questions';
 import { Fonts } from '@/constants/theme';
-import { ContentBlock, fetchUnitForReader, Unit } from '@/lib/units';
+import {
+  ContentBlock,
+  fetchUnitForReader,
+  logUnitGenerated,
+  persistUnitContent,
+  Unit,
+} from '@/lib/units';
 
 // ── 阅读主题（对照原型「单元学习」页的暖纸 + 衬线阅读感）────────────
 // 这页是内容阅读页，固定走暖色纸质主题，不跟随系统深浅色，专注阅读体验。
@@ -47,6 +53,11 @@ function isSelectable(type: string): boolean {
   return type === 'para' || type === 'card';
 }
 
+// 安全取块文本（goals 块没有 text，用 items；其余块用 text）。
+function blockText(b: ContentBlock): string {
+  return typeof (b as any).text === 'string' ? (b as any).text : '';
+}
+
 // 拼「所在小节」上下文（施工 §3 入参 sectionContext）：
 // 从选中块往上找最近的标题作为节首，往下找下一个标题作为节尾，
 // 把这一节内的文本拼起来并做长度上限截断。
@@ -69,7 +80,7 @@ function buildSectionContext(blocks: ContentBlock[], index: number): string {
   }
   const text = blocks
     .slice(start, end)
-    .map((b) => (typeof b.text === 'string' ? b.text : ''))
+    .map((b) => blockText(b))
     .filter(Boolean)
     .join('\n');
   return text.slice(0, SECTION_MAX);
@@ -135,10 +146,27 @@ const PRESET_CHIPS: { label: string; fill: string }[] = [
 
 /** 渲染一个内容块的「视觉内容」（不含可点包裹）。 */
 function BlockInner({ block }: { block: ContentBlock }) {
-  const text = typeof block.text === 'string' ? block.text : '';
+  const text = blockText(block);
   switch (block.type) {
     case 'guide':
       return <Text style={styles.guide}>{text}</Text>;
+    case 'goals': {
+      // 学习目标卡片（对应原型 rd-goals：标题 + 方框勾选项）
+      const items: string[] = Array.isArray((block as any).items)
+        ? (block as any).items
+        : [];
+      return (
+        <View style={styles.goals}>
+          <Text style={styles.goalsHeader}>学完本单元你将能够</Text>
+          {items.map((it, i) => (
+            <View key={i} style={styles.goalRow}>
+              <View style={styles.goalBox} />
+              <Text style={styles.goalText}>{it}</Text>
+            </View>
+          ))}
+        </View>
+      );
+    }
     case 'h2':
       return <Text style={styles.h2}>{text}</Text>;
     case 'h3':
@@ -197,6 +225,12 @@ export default function UnitScreen() {
   >('none');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // 单元生成（Step 2 §6.3）：未生成单元进入时触发。
+  const [generating, setGenerating] = useState(false);
+  const [genError, setGenError] = useState<string | null>(null);
+  // 固化失败的非阻塞提示（§6.4）：内容已生成可读，但没存进库。
+  const [persistWarn, setPersistWarn] = useState(false);
+
   // 交互态：选中的块 / 提问面板开关 / 问题输入 / 请求中 / 回答 / 错误。
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -215,9 +249,40 @@ export default function UnitScreen() {
   const [records, setRecords] = useState<QuestionRecord[]>([]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
+  // 生成单元内容（§6.3）：未生成单元进入时调用。本步先在内存里渲染，
+  // 写回固化是下一步（§6.4）。
+  const runGeneration = useCallback(async (u: Unit) => {
+    setGenerating(true);
+    setGenError(null);
+    setPersistWarn(false);
+
+    const r = await genUnit(u.space_id, u.id);
+    if (r.error !== null) {
+      setGenError(r.error);
+      setGenerating(false);
+      return;
+    }
+
+    // 先在内存里渲染让用户立刻能读（即使随后固化失败也不丢内容，§2 第 5 步）。
+    setUnit((prev) =>
+      prev && prev.id === u.id
+        ? { ...prev, content: r.content, status: 'learning' }
+        : prev,
+    );
+    setGenerating(false);
+
+    // 固化写回（§6.4）；失败只给非阻塞提示。
+    const p = await persistUnitContent(u.id, r.content);
+    setPersistWarn(!p.ok);
+
+    // 顺手记一条底账（可选）。
+    void logUnitGenerated(u.space_id, u.id);
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     setSelectedIndex(null);
+    setGenError(null);
 
     // 1) 先确保以测试用户登录（Step 0 临时手段），这样读取才能通过 RLS。
     const auth = await ensureTestSession();
@@ -237,6 +302,12 @@ export default function UnitScreen() {
       setUnit(res.unit);
       setErrorKind('none');
       setErrorMsg(null);
+      setLoading(false);
+      // 3) content 为 null/空 → 未生成 → 触发生成（§2 第 3 步）。
+      if (!res.unit.content || res.unit.content.length === 0) {
+        void runGeneration(res.unit);
+      }
+      return;
     } else if (res.error === 'NO_ROWS') {
       setUnit(null);
       setErrorKind('no_rows');
@@ -247,7 +318,7 @@ export default function UnitScreen() {
       setErrorMsg(res.error);
     }
     setLoading(false);
-  }, []);
+  }, [runGeneration]);
 
   useEffect(() => {
     load();
@@ -257,10 +328,7 @@ export default function UnitScreen() {
 
   const selectedBlock =
     selectedIndex != null ? blocks[selectedIndex] : undefined;
-  const selectedText =
-    selectedBlock && typeof selectedBlock.text === 'string'
-      ? selectedBlock.text
-      : '';
+  const selectedText = selectedBlock ? blockText(selectedBlock) : '';
 
   const onSelectBlock = (index: number) => {
     // 再次点同一段 → 取消选中。
@@ -408,23 +476,48 @@ export default function UnitScreen() {
               </Pressable>
             </View>
             <Text style={styles.title}>{unit.title ?? '(无标题单元)'}</Text>
-            {blocks.length === 0 ? (
+
+            {persistWarn && !generating && !genError && (
+              <Text style={styles.persistWarn}>
+                内容已生成可阅读,但未能存入云端;下次进入会重新生成。
+              </Text>
+            )}
+
+            {generating ? (
+              <View style={styles.genBox}>
+                <ActivityIndicator color={Reader.amberDeep} />
+                <Text style={styles.genTitle}>正在为你生成这一单元…</Text>
+                <Text style={styles.genHint}>
+                  AI 正在按你的学习目标和职业背景定制内容,约需十几秒。
+                </Text>
+              </View>
+            ) : genError ? (
+              <View style={styles.genBox}>
+                <Text style={styles.emptyTitle}>生成失败</Text>
+                <Text style={styles.emptyHint}>{genError}</Text>
+                <Pressable
+                  style={styles.retryBtn}
+                  onPress={() => runGeneration(unit)}>
+                  <Text style={styles.retryBtnText}>点此重试</Text>
+                </Pressable>
+              </View>
+            ) : blocks.length === 0 ? (
               <Text style={styles.emptyText}>
                 这条单元的 content 为空(可能还没生成)。
               </Text>
             ) : (
-              blocks.map((block, i) => (
-                <Block
-                  key={i}
-                  block={block}
-                  index={i}
-                  selected={selectedIndex === i}
-                  onSelect={onSelectBlock}
-                />
-              ))
-            )}
-            {blocks.length > 0 && (
-              <Text style={styles.tapHint}>点击段落或卡片即可向 AI 提问</Text>
+              <>
+                {blocks.map((block, i) => (
+                  <Block
+                    key={i}
+                    block={block}
+                    index={i}
+                    selected={selectedIndex === i}
+                    onSelect={onSelectBlock}
+                  />
+                ))}
+                <Text style={styles.tapHint}>点击段落或卡片即可向 AI 提问</Text>
+              </>
             )}
           </View>
         )}
@@ -686,6 +779,48 @@ const styles = StyleSheet.create({
     borderLeftColor: Reader.amberLine,
     marginBottom: 22,
   },
+  // 学习目标卡片（对应原型 rd-goals）
+  goals: {
+    backgroundColor: Reader.surface2,
+    borderWidth: 1,
+    borderColor: Reader.line,
+    borderRadius: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 15,
+    marginTop: 6,
+    marginBottom: 20,
+  },
+  goalsHeader: {
+    fontFamily: sans,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+    color: Reader.inkFaint,
+    textTransform: 'uppercase',
+    marginBottom: 10,
+  },
+  goalRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 9,
+    marginBottom: 9,
+  },
+  goalBox: {
+    width: 15,
+    height: 15,
+    borderRadius: 5,
+    borderWidth: 1.6,
+    borderColor: Reader.amberLine,
+    marginTop: 2,
+  },
+  goalText: {
+    flex: 1,
+    fontFamily: serif,
+    fontSize: 13.5,
+    lineHeight: 20,
+    color: Reader.inkBody,
+  },
+
   // 小标题（衬线，对应 rd-h2）
   h2: {
     fontFamily: serif,
@@ -1023,6 +1158,53 @@ const styles = StyleSheet.create({
   },
   recExpand: {
     marginTop: 12,
+  },
+
+  persistWarn: {
+    fontFamily: sans,
+    fontSize: 12,
+    lineHeight: 18,
+    color: '#B0701A',
+    backgroundColor: 'rgba(221,149,39,0.10)',
+    borderRadius: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 11,
+    marginBottom: 12,
+  },
+
+  // 生成中 / 生成失败
+  genBox: {
+    paddingTop: 48,
+    paddingBottom: 40,
+    alignItems: 'center',
+    gap: 12,
+  },
+  genTitle: {
+    fontFamily: serif,
+    fontSize: 17,
+    fontWeight: '600',
+    color: Reader.ink,
+  },
+  genHint: {
+    fontFamily: sans,
+    fontSize: 13,
+    lineHeight: 20,
+    color: Reader.inkFaint,
+    textAlign: 'center',
+    paddingHorizontal: 20,
+  },
+  retryBtn: {
+    marginTop: 4,
+    backgroundColor: Reader.amberDeep,
+    borderRadius: 12,
+    paddingVertical: 11,
+    paddingHorizontal: 22,
+  },
+  retryBtnText: {
+    fontFamily: sans,
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#fff',
   },
 
   // 状态区

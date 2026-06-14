@@ -32,13 +32,25 @@ type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 async function callLLM(opts: {
   messages: ChatMessage[];
   tier?: Tier;
+  json?: boolean; // 需要 JSON 输出时置 true（结构化生成）
   stream?: boolean; // 本步先不流式，留接口
 }): Promise<string> {
-  const { messages, tier = 'light' } = opts;
+  const { messages, tier = 'light', json = false } = opts;
 
   const apiKey = Deno.env.get('OPENAI_API_KEY');
   if (!apiKey) {
     throw new Error('缺少 secret OPENAI_API_KEY（请用 supabase secrets set 设置）');
+  }
+
+  // JSON 输出：现用阿里云的 JSON 模式（response_format=json_object）。
+  // 换 OpenAI 后这里可升级为严格 Structured Outputs（json_schema）——属适配层内部，业务不变。
+  const body: Record<string, unknown> = {
+    model: MODELS[tier],
+    messages,
+    stream: false,
+  };
+  if (json) {
+    body.response_format = { type: 'json_object' };
   }
 
   const resp = await fetch(`${BASE_URL}/chat/completions`, {
@@ -47,7 +59,7 @@ async function callLLM(opts: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ model: MODELS[tier], messages, stream: false }),
+    body: JSON.stringify(body),
   });
 
   if (!resp.ok) {
@@ -142,6 +154,97 @@ function buildAskMessages(args: {
   ];
 }
 
+// ── gen_unit：生成单元内容（施工 §3 / 知识职业型模板 §5.3）──────────────
+
+// 通用 service-role REST 读取（绕过 RLS，函数内可信）。
+async function sbRest(query: string): Promise<any[]> {
+  const url = Deno.env.get('SUPABASE_URL');
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!url || !key) return [];
+  try {
+    const resp = await fetch(`${url}/rest/v1/${query}`, {
+      headers: { apikey: key, Authorization: `Bearer ${key}` },
+    });
+    if (!resp.ok) return [];
+    return await resp.json();
+  } catch {
+    return [];
+  }
+}
+
+const ALLOWED_BLOCK_TYPES = ['guide', 'goals', 'h2', 'h3', 'para', 'card'];
+
+// 组装「知识职业型」单元生成提示词（施工 §3.1 + 模板规范 §5.3）。
+function buildGenUnitMessages(args: {
+  profileStatic: Record<string, any> | null;
+  unitTitle: string;
+  phaseTitle: string | null;
+  prevUnitTitle: string | null;
+}): ChatMessage[] {
+  const sys: string[] = [
+    '你在为「学径」学习工具生成一个"知识职业型"学习单元的内容。',
+    '学习者带着明确的职业目标来学,内容必须能落地到他的实际工作,不是泛泛科普。',
+    '',
+    '生成要求:',
+    '- 紧扣本单元主题,承接上一单元,服务于学习者的总目标',
+    '- 按学习者的水平和偏好来写;能用他已有的经验/职业背景类比就类比(以旧知带新知)',
+    '- 主体结构依次覆盖:① 概念与原理(是什么、为什么重要、在职业场景里解决什么问题)' +
+      '② 真实案例/应用场景(贴合其背景行业)③ 可直接用于工作的方法/框架/工具' +
+      '④ 一个可动手的实操作业(产出物贴近真实工作交付物,如写一段 PRD、做一次分析)',
+    '- 关键处用一个类比卡片(card)收束;每个正文段落(para)自成一个可被追问的单位',
+    '- 语言简洁、有阅读感,不堆砌;涉及快速变化的信息(工具/数据)提示用户核实,不编造',
+  ];
+
+  const snippet = buildProfileSnippet(args.profileStatic);
+  if (snippet) sys.push('', '[学习者画像]', snippet);
+
+  const pos: string[] = [];
+  if (args.phaseTitle) pos.push(`所属阶段:${args.phaseTitle}`);
+  if (args.prevUnitTitle) pos.push(`上一单元:${args.prevUnitTitle}`);
+  pos.push(`本单元标题:${args.unitTitle}`);
+  sys.push('', '[本单元在路径中的位置]', ...pos);
+
+  // 严格约束输出 JSON 结构（JSON 模式 + 文字 schema；务必出现 "json" 一词）。
+  sys.push(
+    '',
+    '[输出格式]',
+    '只输出一个 JSON 对象,形如 {"content": [ ...blocks ]}。',
+    'content 是块数组,按顺序为:',
+    '1) 恰好一个 {"type":"guide","text":"2-3 句导引:这单元学什么、为什么重要、和上单元的关系"}',
+    '2) 恰好一个 {"type":"goals","items":["学完能…①","学完能…②","学完能…③"]}（3-5 条）',
+    '3) 之后若干小节,每节一个 {"type":"h2","text":"小节标题"} 后接一个或多个' +
+      ' {"type":"para","text":"正文段落"};关键处可插 {"type":"card","text":"类比/要点"}',
+    'type 只能是 guide|goals|h2|para|card。除 goals 用 items(字符串数组)外,其余块用 text(字符串)。',
+    '不要输出 JSON 以外的任何文字。',
+  );
+
+  return [
+    { role: 'system', content: sys.join('\n') },
+    {
+      role: 'user',
+      content: '请生成本单元的内容,严格按上述 JSON 结构输出（块数组）。',
+    },
+  ];
+}
+
+// 解析 + 校验模型返回的块数组。
+function parseBlocks(raw: string): any[] {
+  let obj: any;
+  try {
+    obj = JSON.parse(raw);
+  } catch {
+    throw new Error('模型未返回合法 JSON');
+  }
+  const arr = Array.isArray(obj) ? obj : obj?.content;
+  if (!Array.isArray(arr)) throw new Error('JSON 中缺少 content 数组');
+
+  const blocks = arr.filter(
+    (b) => b && typeof b.type === 'string' && ALLOWED_BLOCK_TYPES.includes(b.type),
+  );
+  if (blocks.length === 0) throw new Error('content 数组为空或全是非法块');
+  return blocks;
+}
+
 // ── HTTP 入口 ────────────────────────────────────────────────────────
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -197,6 +300,60 @@ Deno.serve(async (req) => {
           // 友好文案给前端;真实报错只进函数日志(supabase functions logs)。
           console.error('[ask] callLLM 失败:', llmErr);
           return json({ answer: '抱歉,AI 暂时没能回答,请稍后再试。', ok: false });
+        }
+      }
+
+      case 'gen_unit': {
+        // 入参（施工 §3）。
+        const spaceId: string = body?.spaceId ?? '';
+        const unitId: string = body?.unitId ?? '';
+        if (!spaceId || !unitId) {
+          return json({ error: '缺少 spaceId 或 unitId' }, 400);
+        }
+
+        try {
+          // 1) service-role 读单元 / 画像 / 路径位置。
+          const unitRows = await sbRest(
+            `units?select=id,title,idx,phase_id,space_id&id=eq.${unitId}&limit=1`,
+          );
+          const unit = unitRows[0];
+          if (!unit) return json({ error: '未找到该单元' }, 404);
+
+          const profileStatic = await fetchProfileStatic(spaceId);
+
+          let phaseTitle: string | null = null;
+          let prevUnitTitle: string | null = null;
+          if (unit.phase_id) {
+            const phaseRows = await sbRest(
+              `phases?select=title&id=eq.${unit.phase_id}&limit=1`,
+            );
+            phaseTitle = phaseRows[0]?.title ?? null;
+            if (typeof unit.idx === 'number') {
+              const prevRows = await sbRest(
+                `units?select=title,idx&phase_id=eq.${unit.phase_id}&idx=lt.${unit.idx}&order=idx.desc&limit=1`,
+              );
+              prevUnitTitle = prevRows[0]?.title ?? null;
+            }
+          }
+
+          // 2) 组装提示词 → strong 档 + JSON 模式生成。
+          const messages = buildGenUnitMessages({
+            profileStatic,
+            unitTitle: unit.title ?? '(未命名单元)',
+            phaseTitle,
+            prevUnitTitle,
+          });
+          const raw = await callLLM({ tier: 'strong', json: true, messages });
+
+          // 3) 解析校验块数组。
+          const content = parseBlocks(raw);
+          return json({ content, usedProfile: Boolean(profileStatic) });
+        } catch (genErr) {
+          console.error('[gen_unit] 失败:', genErr);
+          return json(
+            { error: '内容生成失败,请稍后重试。', ok: false },
+            500,
+          );
         }
       }
 

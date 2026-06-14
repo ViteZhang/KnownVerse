@@ -8,16 +8,21 @@
 import { supabase } from '@/lib/supabase';
 
 /**
- * 种子单元的 id（Step 0 用）。
+ * 种子单元的 id（Step 0/2 开发期用）。
  * 填上你在 Supabase 里那条种子单元的 id，页面就「按 id 读这条单元」；
  * 留空则退回「读第一条单元」，方便没记 id 时也能跑。
+ *
+ * TODO(Step 4): 去掉这个写死 id。单元页应从导航参数拿 unitId
+ *   （路径页/继续学习点进来时传入），不再绑定某一条具体记录。
  */
-export const SEED_UNIT_ID = '';
+export const SEED_UNIT_ID = '04be5234-306d-42a0-855b-3d23dfc5d63d';
 
 /** 单元内容里的一个「块」。已知类型给出强类型，未知类型也能兜底渲染。 */
 export type ContentBlock =
   // 单元导语（对应原型 rd-guide：琥珀色左边线、引导阅读）
   | { type: 'guide'; text: string }
+  // 学习目标（对应原型 rd-goals：方框勾选项卡片；items 数组）
+  | { type: 'goals'; items: string[] }
   | { type: 'h2'; text: string }
   | { type: 'h3'; text: string }
   | { type: 'para'; text: string }
@@ -86,4 +91,56 @@ export async function fetchUnitById(id: string): Promise<FetchSeedUnitResult> {
  */
 export async function fetchUnitForReader(): Promise<FetchSeedUnitResult> {
   return SEED_UNIT_ID ? fetchUnitById(SEED_UNIT_ID) : fetchSeedUnit();
+}
+
+// ── 固化生成内容（Step 2 §6.4 / §2 第 4-5 步）──────────────────────────
+/**
+ * 把生成出的块数组写回 units 并标记 learning。
+ * 失败静默重试一次;仍失败返回 ok:false（调用方应保留内存内容让用户继续读）。
+ */
+export async function persistUnitContent(
+  unitId: string,
+  content: ContentBlock[],
+): Promise<{ ok: boolean; error: string | null }> {
+  const row = {
+    content,
+    status: 'learning',
+    generated_at: new Date().toISOString(),
+  };
+  const attempt = () => supabase.from('units').update(row).eq('id', unitId);
+
+  let { error } = await attempt();
+  if (error) {
+    ({ error } = await attempt()); // 静默重试一次
+  }
+  if (error) {
+    console.warn('[units] 固化失败（已重试一次）:', error.message);
+    return { ok: false, error: error.message };
+  }
+  return { ok: true, error: null };
+}
+
+/**
+ * 记一条 learning_events 底账（type='unit_generated'）。
+ * 可选、尽力而为：失败只记日志，不影响主流程（施工 §4）。
+ */
+export async function logUnitGenerated(
+  spaceId: string,
+  unitId: string,
+): Promise<void> {
+  try {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session?.user) return;
+    const { error } = await supabase.from('learning_events').insert({
+      user_id: session.user.id,
+      space_id: spaceId,
+      type: 'unit_generated',
+      payload: { unitId },
+    });
+    if (error) console.warn('[learning_events] 写入失败:', error.message);
+  } catch (e) {
+    console.warn('[learning_events] 异常:', e);
+  }
 }
