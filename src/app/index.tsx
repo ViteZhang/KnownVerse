@@ -1,13 +1,18 @@
 import * as Device from 'expo-device';
-import { Platform, StyleSheet } from 'react-native';
+import { router } from 'expo-router';
+import { useState } from 'react';
+import { Platform, Pressable, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AnimatedIcon } from '@/components/animated-icon';
 import { HintRow } from '@/components/hint-row';
+import { NewSpaceFlow } from '@/components/new-space-flow';
+import { PathView } from '@/components/path-view';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { WebBadge } from '@/components/web-badge';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { setCurrentUnitId } from '@/lib/current-unit';
 import { isSupabaseConfigured, supabaseUrlForDisplay } from '@/lib/supabase';
 
 function getDevMenuHint() {
@@ -30,6 +35,15 @@ function getDevMenuHint() {
 }
 
 export default function HomeScreen() {
+  const [flowOpen, setFlowOpen] = useState(false);
+  const [pathOpen, setPathOpen] = useState(false);
+
+  const openUnitFromPath = (unitId: string) => {
+    setCurrentUnitId(unitId);
+    setPathOpen(false);
+    setTimeout(() => router.navigate('/unit'), 250);
+  };
+
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
@@ -39,6 +53,18 @@ export default function HomeScreen() {
             Welcome to&nbsp;Expo
           </ThemedText>
         </ThemedView>
+
+        <Pressable
+          style={({ pressed }) => [styles.newSpaceBtn, pressed && styles.pressed]}
+          onPress={() => setFlowOpen(true)}>
+          <ThemedText style={styles.newSpaceBtnText}>＋ 新建学习空间</ThemedText>
+        </Pressable>
+
+        <Pressable
+          style={({ pressed }) => [styles.pathBtn, pressed && styles.pressed]}
+          onPress={() => setPathOpen(true)}>
+          <ThemedText style={styles.pathBtnText}>我的学习路径</ThemedText>
+        </Pressable>
 
         <ThemedText type="code" style={styles.code}>
           get started
@@ -77,6 +103,17 @@ export default function HomeScreen() {
 
         {Platform.OS === 'web' && <WebBadge />}
       </SafeAreaView>
+
+      <NewSpaceFlow
+        visible={flowOpen}
+        onClose={() => setFlowOpen(false)}
+        onOpenPath={() => setPathOpen(true)}
+      />
+      <PathView
+        visible={pathOpen}
+        onClose={() => setPathOpen(false)}
+        onOpenUnit={openUnitFromPath}
+      />
     </ThemedView>
   );
 }
@@ -105,6 +142,32 @@ const styles = StyleSheet.create({
   title: {
     textAlign: 'center',
   },
+  newSpaceBtn: {
+    alignSelf: 'stretch',
+    backgroundColor: '#B0701A',
+    borderRadius: Spacing.three,
+    paddingVertical: Spacing.three,
+    alignItems: 'center',
+  },
+  newSpaceBtnText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  pathBtn: {
+    alignSelf: 'stretch',
+    borderWidth: 1,
+    borderColor: '#B0701A',
+    borderRadius: Spacing.three,
+    paddingVertical: Spacing.three,
+    alignItems: 'center',
+  },
+  pathBtnText: {
+    color: '#B0701A',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  pressed: { opacity: 0.8 },
   code: {
     textTransform: 'uppercase',
   },

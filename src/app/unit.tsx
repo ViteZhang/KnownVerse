@@ -14,6 +14,7 @@ import Markdown from 'react-native-markdown-display';
 
 import { askAI, genUnit, genUnitStream } from '@/lib/ai';
 import { ensureTestSession } from '@/lib/auth';
+import { useCurrentUnitId } from '@/lib/current-unit';
 import {
   fetchQuestions,
   QuestionRecord,
@@ -22,6 +23,7 @@ import {
 import { Fonts } from '@/constants/theme';
 import {
   ContentBlock,
+  fetchUnitById,
   fetchUnitForReader,
   logUnitGenerated,
   persistUnitContent,
@@ -216,6 +218,8 @@ function Block({
 
 export default function UnitScreen() {
   const insets = useSafeAreaInsets();
+  // 路径页点进来时设置的单元 id；未设置则回退到 SEED_UNIT_ID（独立打开 tab 也能用）。
+  const currentUnitId = useCurrentUnitId();
 
   const [loading, setLoading] = useState(true);
   const [unit, setUnit] = useState<Unit | null>(null);
@@ -321,8 +325,10 @@ export default function UnitScreen() {
     }
     setEmail(auth.email);
 
-    // 2) 已登录，按 id 读这条单元。
-    const res = await fetchUnitForReader();
+    // 2) 已登录，读单元：优先读路径页选中的单元，否则回退 SEED_UNIT_ID。
+    const res = currentUnitId
+      ? await fetchUnitById(currentUnitId)
+      : await fetchUnitForReader();
     if (res.error === null) {
       setUnit(res.unit);
       setErrorKind('none');
@@ -343,7 +349,7 @@ export default function UnitScreen() {
       setErrorMsg(res.error);
     }
     setLoading(false);
-  }, [runGeneration]);
+  }, [runGeneration, currentUnitId]);
 
   useEffect(() => {
     load();

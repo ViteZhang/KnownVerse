@@ -1,0 +1,197 @@
+// 学习路径页（Step 3 §6.5）：读最近空间的 phases/units 分阶段渲染。
+// 点单元 → onOpenUnit(unitId)（调用方把它指向单元页;content 为 null 走现生成）。
+import { useCallback, useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { ensureTestSession } from '@/lib/auth';
+import { fetchLatestSpacePath, PathUnit, SpacePath } from '@/lib/spaces';
+
+const C = {
+  bg: '#FBFAF8',
+  card: '#FFFFFF',
+  ink: '#1C1F26',
+  inkSoft: '#565B66',
+  inkFaint: '#9A9EA8',
+  line: '#E7E4DD',
+  accent: '#B0701A',
+  accentSoft: '#FBF6EC',
+} as const;
+
+function statusLabel(s: string): { text: string; color: string } {
+  switch (s) {
+    case 'done':
+      return { text: '已完成', color: '#2E7D32' };
+    case 'learning':
+      return { text: '学习中', color: C.accent };
+    default:
+      return { text: '未学', color: C.inkFaint };
+  }
+}
+
+export function PathView({
+  visible,
+  onClose,
+  onOpenUnit,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  onOpenUnit: (unitId: string) => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const [loading, setLoading] = useState(true);
+  const [path, setPath] = useState<SpacePath | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    await ensureTestSession();
+    const res = await fetchLatestSpacePath();
+    setPath(res);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    if (visible) load();
+  }, [visible, load]);
+
+  const openUnit = (u: PathUnit) => {
+    onOpenUnit(u.id);
+  };
+
+  return (
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <View style={[styles.root, { paddingTop: insets.top }]}>
+        <View style={styles.topbar}>
+          <Text style={styles.topTitle} numberOfLines={1}>
+            {path?.space?.name ?? '学习路径'}
+          </Text>
+          <Pressable onPress={onClose} hitSlop={10}>
+            <Text style={styles.close}>关闭</Text>
+          </Pressable>
+        </View>
+
+        {loading ? (
+          <View style={styles.center}>
+            <ActivityIndicator color={C.accent} />
+            <Text style={styles.hint}>正在读取学习路径…</Text>
+          </View>
+        ) : !path?.space ? (
+          <View style={styles.center}>
+            <Text style={styles.emptyText}>
+              还没有学习空间。回首页「＋ 新建学习空间」创建一个吧。
+            </Text>
+          </View>
+        ) : path.error ? (
+          <View style={styles.center}>
+            <Text style={styles.emptyText}>读取出错:{path.error}</Text>
+          </View>
+        ) : (
+          <ScrollView
+            contentContainerStyle={[
+              styles.list,
+              { paddingBottom: insets.bottom + 24 },
+            ]}>
+            {path.phases.map((p) => (
+              <View key={p.id} style={styles.phase}>
+                <View style={styles.phaseHead}>
+                  <Text style={styles.phaseTitle}>{p.title}</Text>
+                  {p.status === 'locked' && (
+                    <Text style={styles.phaseLock}>🔒</Text>
+                  )}
+                </View>
+                {p.units.map((u) => {
+                  const st = statusLabel(u.status);
+                  return (
+                    <Pressable
+                      key={u.id}
+                      style={({ pressed }) => [
+                        styles.unitRow,
+                        pressed && styles.unitRowPressed,
+                      ]}
+                      onPress={() => openUnit(u)}>
+                      <Text style={styles.unitIdx}>{u.idx}</Text>
+                      <Text style={styles.unitTitle} numberOfLines={2}>
+                        {u.title}
+                      </Text>
+                      <Text style={[styles.unitStatus, { color: st.color }]}>
+                        {st.text}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ))}
+          </ScrollView>
+        )}
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: C.bg },
+  topbar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: C.line,
+    gap: 12,
+  },
+  topTitle: { flex: 1, fontSize: 17, fontWeight: '700', color: C.ink },
+  close: { fontSize: 14, color: C.inkSoft },
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    padding: 30,
+  },
+  hint: { fontSize: 14, color: C.inkSoft },
+  emptyText: {
+    fontSize: 15,
+    lineHeight: 23,
+    color: C.inkSoft,
+    textAlign: 'center',
+  },
+  list: { padding: 16, gap: 18, maxWidth: 760, width: '100%', alignSelf: 'center' },
+  phase: { gap: 8 },
+  phaseHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  phaseTitle: { fontSize: 16, fontWeight: '700', color: C.ink },
+  phaseLock: { fontSize: 13 },
+  unitRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: C.card,
+    borderWidth: 1,
+    borderColor: C.line,
+    borderRadius: 12,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
+  },
+  unitRowPressed: { backgroundColor: C.accentSoft },
+  unitIdx: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: C.accentSoft,
+    color: C.accent,
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'center',
+    lineHeight: 22,
+  },
+  unitTitle: { flex: 1, fontSize: 15, lineHeight: 21, color: C.ink },
+  unitStatus: { fontSize: 12, fontWeight: '600' },
+});

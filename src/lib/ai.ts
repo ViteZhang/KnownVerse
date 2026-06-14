@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 import { fetch as expoFetch } from 'expo/fetch';
 
 import { supabase } from '@/lib/supabase';
+import { PathPhase } from '@/lib/spaces';
 import { ContentBlock } from '@/lib/units';
 
 export type AskParams = {
@@ -38,6 +39,92 @@ export async function askAI(params: AskParams): Promise<AskResult> {
     return { answer: null, error: FRIENDLY_FALLBACK };
   } catch {
     return { answer: null, error: FRIENDLY_FALLBACK };
+  }
+}
+
+// ── 入学访谈追问（task='interview_next', Step 3 §1.1）─────────────────
+export type InterviewTurn = { role: 'ai' | 'user'; text: string };
+export type InterviewResult =
+  | { status: 'ask' | 'done'; question: string; error: null }
+  | { status: null; question: ''; error: string };
+
+const INTERVIEW_FALLBACK = '访谈服务暂时不可用，请稍后再试。';
+
+export async function interviewNext(
+  initialInput: string,
+  history: InterviewTurn[],
+): Promise<InterviewResult> {
+  try {
+    const { data, error } = await supabase.functions.invoke('ai-task', {
+      body: { task: 'interview_next', initialInput, history },
+    });
+    if (error) return { status: null, question: '', error: INTERVIEW_FALLBACK };
+    if (data && (data.status === 'ask' || data.status === 'done')) {
+      return {
+        status: data.status,
+        question: typeof data.question === 'string' ? data.question : '',
+        error: null,
+      };
+    }
+    return { status: null, question: '', error: INTERVIEW_FALLBACK };
+  } catch {
+    return { status: null, question: '', error: INTERVIEW_FALLBACK };
+  }
+}
+
+// ── 理解摘要（task='summarize_understanding', Step 3 §1.2）────────────
+export type UnderstandingStatic = {
+  goal: { domain?: string; target_state?: string; deadline?: string | null };
+  baseline: { summary?: string };
+  time: { summary?: string };
+  preferences: { style?: string[]; avoid?: string[] };
+};
+export type Understanding = {
+  space_name: string;
+  static: UnderstandingStatic;
+  inferences: { learning_type?: string; pace?: string; depth_level?: string };
+};
+export type SummarizeResult =
+  | { data: Understanding; error: null }
+  | { data: null; error: string };
+
+const SUMMARIZE_FALLBACK = '整理理解时出错，请稍后再试。';
+
+export async function summarizeUnderstanding(
+  initialInput: string,
+  history: InterviewTurn[],
+): Promise<SummarizeResult> {
+  try {
+    const { data, error } = await supabase.functions.invoke('ai-task', {
+      body: { task: 'summarize_understanding', initialInput, history },
+    });
+    if (error) return { data: null, error: SUMMARIZE_FALLBACK };
+    if (data && data.static) return { data: data as Understanding, error: null };
+    return { data: null, error: SUMMARIZE_FALLBACK };
+  } catch {
+    return { data: null, error: SUMMARIZE_FALLBACK };
+  }
+}
+
+// ── 生成学习路径（task='gen_path', Step 3 §1.3）──────────────────────
+export type GenPathResult =
+  | { phases: PathPhase[]; error: null }
+  | { phases: null; error: string };
+
+const GENPATH_FALLBACK = '生成路径失败，请稍后重试。';
+
+export async function genPath(spaceId: string): Promise<GenPathResult> {
+  try {
+    const { data, error } = await supabase.functions.invoke('ai-task', {
+      body: { task: 'gen_path', spaceId },
+    });
+    if (error) return { phases: null, error: GENPATH_FALLBACK };
+    if (data && Array.isArray(data.phases) && data.phases.length > 0) {
+      return { phases: data.phases as PathPhase[], error: null };
+    }
+    return { phases: null, error: GENPATH_FALLBACK };
+  } catch {
+    return { phases: null, error: GENPATH_FALLBACK };
   }
 }
 

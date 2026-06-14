@@ -367,6 +367,137 @@ function parseBlocks(raw: string): any[] {
   return blocks;
 }
 
+// ── Step 3：访谈 / 理解摘要 / 生成路径 ────────────────────────────────
+
+// 把首段输入 + 对话历史拼成 chat messages（不含 system）。
+function dialogueMessages(
+  initialInput: string,
+  history: any[],
+): ChatMessage[] {
+  const msgs: ChatMessage[] = [];
+  if (initialInput) msgs.push({ role: 'user', content: initialInput });
+  for (const h of Array.isArray(history) ? history : []) {
+    const role: 'user' | 'assistant' = h?.role === 'ai' ? 'assistant' : 'user';
+    const text = typeof h?.text === 'string' ? h.text : '';
+    if (text) msgs.push({ role, content: text });
+  }
+  return msgs;
+}
+
+// 任务 A+B 合并：自适应追问 / 判断问够了没（依据《入学访谈》§4.2/§4.3）。
+const INTERVIEW_SYSTEM = [
+  '你正在对一位新用户做「入学访谈」,目的是收集制定专属学习方案所需的信息。',
+  '你要在内部判断信息是否足够,然后:还不够就给出下一个最该问的问题;够了就结束。',
+  '',
+  '需要收集的五个槽位:',
+  'S1 学习目标:学什么 + 学到什么程度(或期限)。可用标准:能回答“学成后能做到什么”。',
+  'S2 起点水平:与目标相关的具体经历,或明确的零基础声明。',
+  'S3 背景与动机:身份/职业 + 动机类别(职业/应试/兴趣/自我成长)。',
+  'S4 可投入时间:每周大致时长。',
+  'S5 学习偏好:深度/风格/忌讳;说不出也算完成(记“无明确偏好”)。',
+  '',
+  '提问规则:',
+  '- 一次只问一个问题,顺着用户上一轮自然衔接,别机械按序;用户已带出的信息直接跳过。',
+  '- S1、S2 值得追问到清晰(各最多追问 2 次);S4、S5 各最多问 1 轮,模糊也接受。',
+  '- 把抽象问题具体化(不问“基础怎么样”,问“有没有做过/学过 ___”);可给选项但留开放空间。',
+  '- 提问前至多一句话承接用户上一轮,然后直接提问。',
+  '- 不输出任何学习建议/方案预告/知识讲解;不重复已问过的问题。',
+  '',
+  '每次回复前,先在内部依据【整段对话】给每个槽位判定状态:filled / partial / empty。',
+  '硬性规则(必须遵守):',
+  '- 若 S1、S2、S3、S4 都已 filled(S5 任意)→ 必须结束(status=done),不要再问。',
+  '- 否则,只挑「优先级最高的、尚未 filled 的槽位」问一个问题。',
+  '- 用户某段话里已经覆盖的槽位要标记 filled,绝不明知故问;也不要重复问已问过的问题。',
+  '- 已经问满约 8 个问题,即使仍有缺口也直接结束(缺口留到确认页补)。',
+  '',
+  '只输出 JSON,不要任何额外文字。必须先给出 slots 评估,再给 status/question:',
+  '{"slots":{"S1":"filled|partial|empty","S2":"...","S3":"...","S4":"...","S5":"..."},',
+  ' "status":"ask|done",',
+  ' "question":"<status=ask 时:至多一句承接 + 一个问题;status=done 时:一句收尾,如:好的,我已经了解得差不多了,先把我的理解整理给你确认>"}',
+].join('\n');
+
+// 任务 C:理解摘要(依据《入学访谈》§4.4 + 《档案数据结构》static)。
+const SUMMARIZE_SYSTEM = [
+  '把这次入学访谈的结果整理成「AI 对你的理解」,供用户确认。',
+  '确认后它将成为该学习空间的初始档案,后续所有内容都基于它生成,请准确、具体,只用访谈里有依据的信息,不编造。',
+  '',
+  '写作要求:',
+  '- 每个字段用第二人称、陈述句,具体到访谈里的原始细节',
+  '  (好:“你有 8 年产品经理经验,熟悉需求分析和项目管理,但没接触过大模型”;差:“你有一定基础”)。',
+  '- 推断性内容(学习类型/节奏/深度)放在 inferences,各自要站得住脚。',
+  '- 访谈没覆盖的字段给 null 或空数组,不要编。',
+  '- 取一个贴切的空间名 space_name(如“AI 产品经理转型”)。',
+  '- 本版 learning_type 固定为 "knowledge_career"。',
+  '',
+  '只输出 JSON,符合以下结构:',
+  '{',
+  '  "space_name":"...",',
+  '  "static":{',
+  '    "goal":{"domain":"...","target_state":"...","deadline":null},',
+  '    "baseline":{"summary":"..."},',
+  '    "time":{"summary":"每周约 X 小时…"},',
+  '    "preferences":{"style":["..."],"avoid":["..."]}',
+  '  },',
+  '  "inferences":{"learning_type":"knowledge_career","pace":"每周 2 个单元 · 约 12 周","depth_level":"intermediate"}',
+  '}',
+].join('\n');
+
+// 任务:生成路径(依据《模板规范》§5.2 知识职业型路径模板）。
+function buildGenPathMessages(
+  profileStatic: Record<string, any> | null,
+): ChatMessage[] {
+  const sys: string[] = [
+    '你在为「学径」生成一条「知识职业型」的专属学习路径——只排阶段和单元的标题,不写正文。',
+    '',
+    '路径结构原则:',
+    '- 按能力模型划分阶段:把职业目标拆成几项核心能力,每项能力对应一个阶段。',
+    '- 单元在「概念理解」和「应用实操」之间交替,避免连续纯理论。',
+    '- 每个阶段末设一个「综合应用单元」,用贴近真实工作的小项目串联本阶段所学。',
+    '- 充分利用学习者的职业背景,让单元尽量贴合其真实工作场景。',
+    '- 阶段数 / 单元数贴合其目标与可投入时间,不要套死;若有期限则按周推进。',
+  ];
+
+  if (profileStatic) {
+    const lines: string[] = [];
+    const g = profileStatic.goal ?? {};
+    if (g.target_state)
+      lines.push(`学习目标:${g.target_state}${g.domain ? `(领域:${g.domain})` : ''}`);
+    if (g.deadline) lines.push(`期限:${g.deadline}`);
+    if (profileStatic.baseline?.summary)
+      lines.push(`起点水平:${profileStatic.baseline.summary}`);
+    const t = profileStatic.time?.summary ?? profileStatic.time_budget?.pattern;
+    if (t) lines.push(`可投入时间:${t}`);
+    const pref = profileStatic.preferences ?? {};
+    const toStr = (v: unknown) =>
+      Array.isArray(v) ? v.join('、') : v ? String(v) : '';
+    const style = toStr(pref.style);
+    const avoid = toStr(pref.avoid);
+    if (style || avoid)
+      lines.push(
+        `讲解偏好:${[style && `偏好 ${style}`, avoid && `避免 ${avoid}`].filter(Boolean).join(';')}`,
+      );
+    if (profileStatic.depth_level) lines.push(`深度基调:${profileStatic.depth_level}`);
+    if (lines.length) sys.push('', '[学习者画像]', ...lines);
+  }
+
+  sys.push(
+    '',
+    '只输出 JSON,不要任何额外文字:',
+    '{"phases":[{"idx":1,"title":"阶段一 · <能力名>","units":[{"idx":1,"title":"<单元主题>"},{"idx":2,"title":"…"}]},{"idx":2,"title":"阶段二 · …","units":[…]}]}',
+    '阶段 title 用「阶段N · 能力名」格式;单元 title 是具体可学的主题。',
+  );
+
+  return [{ role: 'system', content: sys.join('\n') }];
+}
+
+function parseJSONObject(raw: string): any {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new Error('模型未返回合法 JSON');
+  }
+}
+
 // ── HTTP 入口 ────────────────────────────────────────────────────────
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -520,6 +651,54 @@ Deno.serve(async (req) => {
             { error: '内容生成失败,请稍后重试。', ok: false },
             500,
           );
+        }
+      }
+
+      case 'interview_next': {
+        try {
+          const messages: ChatMessage[] = [
+            { role: 'system', content: INTERVIEW_SYSTEM },
+            ...dialogueMessages(body?.initialInput ?? '', body?.history ?? []),
+          ];
+          const raw = await callLLM({ tier: 'light', json: true, messages });
+          const obj = parseJSONObject(raw);
+          const status = obj?.status === 'done' ? 'done' : 'ask';
+          return json({ status, question: obj?.question ?? '' });
+        } catch (e) {
+          console.error('[interview_next] 失败:', e);
+          return json({ error: '访谈服务暂时不可用,请稍后再试。' }, 500);
+        }
+      }
+
+      case 'summarize_understanding': {
+        try {
+          const messages: ChatMessage[] = [
+            { role: 'system', content: SUMMARIZE_SYSTEM },
+            ...dialogueMessages(body?.initialInput ?? '', body?.history ?? []),
+          ];
+          const raw = await callLLM({ tier: 'strong', json: true, messages });
+          const obj = parseJSONObject(raw);
+          return json(obj);
+        } catch (e) {
+          console.error('[summarize_understanding] 失败:', e);
+          return json({ error: '整理理解时出错,请稍后再试。' }, 500);
+        }
+      }
+
+      case 'gen_path': {
+        const spaceId: string = body?.spaceId ?? '';
+        if (!spaceId) return json({ error: '缺少 spaceId' }, 400);
+        try {
+          const profileStatic = await fetchProfileStatic(spaceId);
+          const messages = buildGenPathMessages(profileStatic);
+          const raw = await callLLM({ tier: 'light', json: true, messages });
+          const obj = parseJSONObject(raw);
+          const phases = Array.isArray(obj?.phases) ? obj.phases : [];
+          if (phases.length === 0) throw new Error('phases 为空');
+          return json({ phases, usedProfile: Boolean(profileStatic) });
+        } catch (e) {
+          console.error('[gen_path] 失败:', e);
+          return json({ error: '生成路径失败,请稍后重试。' }, 500);
         }
       }
 
