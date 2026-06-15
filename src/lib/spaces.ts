@@ -31,7 +31,12 @@ export async function createSpace(
     })
     .select('id')
     .single();
-  if (ins.error) return { spaceId: null, error: ins.error.message };
+  if (ins.error) {
+    const msg = /SPACE_LIMIT_REACHED/.test(ins.error.message)
+      ? '已达内测期空间上限（最多 3 个）。'
+      : ins.error.message;
+    return { spaceId: null, error: msg };
+  }
 
   const spaceId = ins.data.id as string;
 

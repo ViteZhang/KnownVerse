@@ -1,18 +1,28 @@
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
-import { useColorScheme } from 'react-native';
+import { useColorScheme, View } from 'react-native';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
+import { AuthScreen } from '@/components/auth-screen';
+import { useSession } from '@/lib/auth';
 
 export default function RootLayout() {
   const colorScheme = useColorScheme();
+  const { session, loading } = useSession();
+
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
       <AnimatedSplashOverlay />
-      {/* 首页(index)为 App 根;单元页(unit)按需 push（Step 4 §6.1 调整导航）。 */}
-      <Stack screenOptions={{ headerShown: false }}>
-        <Stack.Screen name="index" />
-        <Stack.Screen name="unit" />
-      </Stack>
+      {loading ? (
+        <View style={{ flex: 1 }} />
+      ) : !session ? (
+        // 未登录闸门：没有有效会话进不了 App（Step 5 §7.3）。
+        <AuthScreen />
+      ) : (
+        <Stack screenOptions={{ headerShown: false }}>
+          <Stack.Screen name="index" />
+          <Stack.Screen name="unit" />
+        </Stack>
+      )}
     </ThemeProvider>
   );
 }

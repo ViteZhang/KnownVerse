@@ -11,6 +11,10 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import * as Clipboard from 'expo-clipboard';
+
+import { signOut } from '@/lib/auth';
+import { fetchMyInvites, InviteCode } from '@/lib/invites';
 import { supabase } from '@/lib/supabase';
 
 const C = {
@@ -36,19 +40,31 @@ export function ProfileView({
 }) {
   const insets = useSafeAreaInsets();
   const [email, setEmail] = useState<string>('');
-  const [signedOut, setSignedOut] = useState(false);
+  const [codes, setCodes] = useState<InviteCode[]>([]);
+  const [remaining, setRemaining] = useState(0);
+  const [copied, setCopied] = useState<string | null>(null);
 
   useEffect(() => {
     if (!visible) return;
-    setSignedOut(false);
     supabase.auth.getSession().then(({ data: { session } }) => {
       setEmail(session?.user?.email ?? '');
     });
+    fetchMyInvites().then((r) => {
+      setCodes(r.codes);
+      setRemaining(r.remaining);
+    });
   }, [visible]);
 
-  const signOut = async () => {
-    await supabase.auth.signOut();
-    setSignedOut(true);
+  const copyCode = async (code: string) => {
+    await Clipboard.setStringAsync(code);
+    setCopied(code);
+    setTimeout(() => setCopied((c) => (c === code ? null : c)), 1500);
+  };
+
+  // 退出登录 → 会话清空,根布局自动回到登录页。
+  const doSignOut = async () => {
+    onClose();
+    await signOut();
   };
 
   const nickname = email ? email.split('@')[0] : '学习者';
@@ -87,15 +103,45 @@ export function ProfileView({
             ))}
           </View>
 
-          {signedOut ? (
-            <Text style={styles.signedOutNote}>
-              已退出登录。正式登录页将在 Step 5 接入。
-            </Text>
-          ) : (
-            <Pressable style={styles.signOutBtn} onPress={signOut}>
-              <Text style={styles.signOutText}>退出登录</Text>
-            </Pressable>
-          )}
+          {/* 邀请好友（§7.4） */}
+          <View style={styles.inviteCard}>
+            <View style={styles.inviteHeadRow}>
+              <Text style={styles.inviteTitle}>邀请好友</Text>
+              <Text style={styles.inviteRemaining}>剩余 {remaining} 个名额</Text>
+            </View>
+            {codes.length === 0 ? (
+              <Text style={styles.inviteEmpty}>你暂时没有邀请名额。</Text>
+            ) : (
+              <>
+                <Text style={styles.inviteHint}>每个码限 1 人使用。</Text>
+                {codes.map((c) => {
+                  const used = !!c.used_by || !c.active;
+                  return (
+                    <View key={c.code} style={styles.codeRow}>
+                      <Text style={[styles.codeText, used && styles.codeTextUsed]}>
+                        {c.code}
+                      </Text>
+                      {used ? (
+                        <Text style={styles.codeUsed}>已被激活</Text>
+                      ) : (
+                        <Pressable
+                          style={styles.copyBtn}
+                          onPress={() => copyCode(c.code)}>
+                          <Text style={styles.copyText}>
+                            {copied === c.code ? '已复制' : '复制'}
+                          </Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  );
+                })}
+              </>
+            )}
+          </View>
+
+          <Pressable style={styles.signOutBtn} onPress={doSignOut}>
+            <Text style={styles.signOutText}>退出登录</Text>
+          </Pressable>
         </ScrollView>
       </View>
     </Modal>
@@ -153,6 +199,47 @@ const styles = StyleSheet.create({
   settingDivider: { borderTopWidth: 1, borderTopColor: C.line },
   settingLabel: { fontSize: 15, color: C.ink },
   chevron: { fontSize: 18, color: C.inkFaint },
+  inviteCard: {
+    backgroundColor: C.card,
+    borderWidth: 1,
+    borderColor: C.line,
+    borderRadius: 16,
+    padding: 16,
+    gap: 10,
+  },
+  inviteHeadRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  inviteTitle: { fontSize: 16, fontWeight: '700', color: C.ink },
+  inviteRemaining: { fontSize: 13, color: C.accent, fontWeight: '600' },
+  inviteHint: { fontSize: 12, color: C.inkFaint },
+  inviteEmpty: { fontSize: 14, color: C.inkSoft },
+  codeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: C.accentSoft,
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  codeText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: C.ink,
+    letterSpacing: 1,
+  },
+  codeTextUsed: { color: C.inkFaint, textDecorationLine: 'line-through' },
+  codeUsed: { fontSize: 12, color: C.inkFaint },
+  copyBtn: {
+    backgroundColor: C.accent,
+    borderRadius: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 14,
+  },
+  copyText: { fontSize: 13, color: '#fff', fontWeight: '700' },
   signOutBtn: {
     borderWidth: 1,
     borderColor: C.line,

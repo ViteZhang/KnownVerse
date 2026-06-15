@@ -2,6 +2,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -30,6 +31,8 @@ const C = {
   track: '#ECE6DB',
 } as const;
 
+const SPACE_LIMIT = 3; // 内测期每人最多 3 个空间（《内测准入》§3）
+
 const TYPE_LABEL: Record<string, string> = {
   knowledge_career: '知识职业型',
   skill_practice: '技能练习型',
@@ -48,6 +51,13 @@ export default function HomeScreen() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [gradOpen, setGradOpen] = useState(false);
   const [gradSpaceId, setGradSpaceId] = useState<string | null>(null);
+  const [limitOpen, setLimitOpen] = useState(false);
+
+  // 新建空间前先查上限(客户端体验;服务端触发器是真拦截)。
+  const tryNewSpace = () => {
+    if (spaces.length >= SPACE_LIMIT) setLimitOpen(true);
+    else setFlowOpen(true);
+  };
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -110,7 +120,7 @@ export default function HomeScreen() {
           </Text>
           <Pressable
             style={styles.primaryBtn}
-            onPress={() => setFlowOpen(true)}>
+            onPress={tryNewSpace}>
             <Text style={styles.primaryBtnText}>创建第一个学习空间</Text>
           </Pressable>
         </View>
@@ -160,7 +170,7 @@ export default function HomeScreen() {
 
           <Pressable
             style={({ pressed }) => [styles.newSpaceBtn, pressed && styles.pressed]}
-            onPress={() => setFlowOpen(true)}>
+            onPress={tryNewSpace}>
             <Text style={styles.newSpaceText}>＋ 新建学习空间</Text>
           </Pressable>
         </ScrollView>
@@ -195,8 +205,24 @@ export default function HomeScreen() {
           setGradOpen(false);
           reload();
         }}
-        onNewSpace={() => setFlowOpen(true)}
+        onNewSpace={tryNewSpace}
       />
+      {/* 空间上限提示（§7.5） */}
+      <Modal visible={limitOpen} transparent animationType="fade">
+        <View style={styles.limitBackdrop}>
+          <View style={styles.limitCard}>
+            <Text style={styles.limitTitle}>内测期最多 3 个空间</Text>
+            <Text style={styles.limitText}>
+              先专注当下的;正式版会放开。想换方向?可以先删掉一个空间。
+            </Text>
+            <Pressable
+              style={styles.limitBtn}
+              onPress={() => setLimitOpen(false)}>
+              <Text style={styles.limitBtnText}>知道了</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -305,4 +331,30 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   newSpaceText: { color: C.accent, fontSize: 15, fontWeight: '700' },
+
+  limitBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 30,
+  },
+  limitCard: {
+    backgroundColor: C.bg,
+    borderRadius: 18,
+    padding: 24,
+    gap: 10,
+    maxWidth: 380,
+    width: '100%',
+  },
+  limitTitle: { fontSize: 18, fontWeight: '700', color: C.ink },
+  limitText: { fontSize: 15, lineHeight: 23, color: C.inkSoft },
+  limitBtn: {
+    backgroundColor: C.accent,
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  limitBtnText: { color: '#fff', fontSize: 15, fontWeight: '700' },
 });

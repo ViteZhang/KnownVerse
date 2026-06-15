@@ -5,3 +5,7 @@ project_id = "LearnPath"
 # Step 0 手测期：关闭 JWT 校验，curl 不用带登录态就能打。
 # ⚠️ 接进 App 时（App 会自动带上登录会话的 JWT）改回 true，把函数重新部署一次。
 verify_jwt = false
+
+[functions.redeem-invite]
+# 激活/注册时用户还没登录，必须允许匿名调用。
+verify_jwt = false
