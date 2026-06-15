@@ -13,7 +13,12 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ensureTestSession } from '@/lib/auth';
-import { fetchLatestSpacePath, PathUnit, SpacePath } from '@/lib/spaces';
+import {
+  computePhaseStatuses,
+  fetchSpacePath,
+  PathUnit,
+  SpacePath,
+} from '@/lib/spaces';
 
 const C = {
   bg: '#FBFAF8',
@@ -39,10 +44,12 @@ function statusLabel(s: string): { text: string; color: string } {
 
 export function PathView({
   visible,
+  spaceId,
   onClose,
   onOpenUnit,
 }: {
   visible: boolean;
+  spaceId: string | null;
   onClose: () => void;
   onOpenUnit: (unitId: string) => void;
 }) {
@@ -53,10 +60,10 @@ export function PathView({
   const load = useCallback(async () => {
     setLoading(true);
     await ensureTestSession();
-    const res = await fetchLatestSpacePath();
+    const res = await fetchSpacePath(spaceId ?? undefined);
     setPath(res);
     setLoading(false);
-  }, []);
+  }, [spaceId]);
 
   useEffect(() => {
     if (visible) load();
@@ -99,36 +106,57 @@ export function PathView({
               styles.list,
               { paddingBottom: insets.bottom + 24 },
             ]}>
-            {path.phases.map((p) => (
-              <View key={p.id} style={styles.phase}>
-                <View style={styles.phaseHead}>
-                  <Text style={styles.phaseTitle}>{p.title}</Text>
-                  {p.status === 'locked' && (
-                    <Text style={styles.phaseLock}>🔒</Text>
-                  )}
+            {computePhaseStatuses(path.phases).map((p) => {
+              const locked = p.computed === 'locked';
+              return (
+                <View key={p.id} style={styles.phase}>
+                  <View style={styles.phaseHead}>
+                    <Text
+                      style={[styles.phaseTitle, locked && styles.phaseTitleLocked]}>
+                      {p.computed === 'done' ? '✓ ' : ''}
+                      {p.title}
+                    </Text>
+                    {locked && <Text style={styles.phaseLock}>🔒</Text>}
+                  </View>
+                  {p.units.map((u) => {
+                    if (locked) {
+                      // 锁住的阶段:单元不可进入。
+                      return (
+                        <View key={u.id} style={[styles.unitRow, styles.unitRowLocked]}>
+                          <Text style={[styles.unitIdx, styles.unitIdxLocked]}>
+                            {u.idx}
+                          </Text>
+                          <Text
+                            style={[styles.unitTitle, styles.unitTitleLocked]}
+                            numberOfLines={2}>
+                            {u.title}
+                          </Text>
+                          <Text style={styles.unitStatusLocked}>未解锁</Text>
+                        </View>
+                      );
+                    }
+                    const st = statusLabel(u.status);
+                    return (
+                      <Pressable
+                        key={u.id}
+                        style={({ pressed }) => [
+                          styles.unitRow,
+                          pressed && styles.unitRowPressed,
+                        ]}
+                        onPress={() => openUnit(u)}>
+                        <Text style={styles.unitIdx}>{u.idx}</Text>
+                        <Text style={styles.unitTitle} numberOfLines={2}>
+                          {u.title}
+                        </Text>
+                        <Text style={[styles.unitStatus, { color: st.color }]}>
+                          {st.text}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
                 </View>
-                {p.units.map((u) => {
-                  const st = statusLabel(u.status);
-                  return (
-                    <Pressable
-                      key={u.id}
-                      style={({ pressed }) => [
-                        styles.unitRow,
-                        pressed && styles.unitRowPressed,
-                      ]}
-                      onPress={() => openUnit(u)}>
-                      <Text style={styles.unitIdx}>{u.idx}</Text>
-                      <Text style={styles.unitTitle} numberOfLines={2}>
-                        {u.title}
-                      </Text>
-                      <Text style={[styles.unitStatus, { color: st.color }]}>
-                        {st.text}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            ))}
+              );
+            })}
           </ScrollView>
         )}
       </View>
@@ -168,6 +196,7 @@ const styles = StyleSheet.create({
   phase: { gap: 8 },
   phaseHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   phaseTitle: { fontSize: 16, fontWeight: '700', color: C.ink },
+  phaseTitleLocked: { color: C.inkFaint },
   phaseLock: { fontSize: 13 },
   unitRow: {
     flexDirection: 'row',
@@ -181,6 +210,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   unitRowPressed: { backgroundColor: C.accentSoft },
+  unitRowLocked: { opacity: 0.5, backgroundColor: '#F4F1EC' },
+  unitIdxLocked: { backgroundColor: '#ECE6DB', color: C.inkFaint },
+  unitTitleLocked: { color: C.inkFaint },
+  unitStatusLocked: { fontSize: 12, fontWeight: '600', color: C.inkFaint },
   unitIdx: {
     width: 22,
     height: 22,

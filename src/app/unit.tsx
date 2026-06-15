@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -14,7 +15,8 @@ import Markdown from 'react-native-markdown-display';
 
 import { askAI, genUnit, genUnitStream } from '@/lib/ai';
 import { ensureTestSession } from '@/lib/auth';
-import { useCurrentUnitId } from '@/lib/current-unit';
+import { setCurrentUnitId, useCurrentUnitId } from '@/lib/current-unit';
+import { fetchSpacePath, findNextUnit, markUnitDone } from '@/lib/spaces';
 import {
   fetchQuestions,
   QuestionRecord,
@@ -235,6 +237,18 @@ export default function UnitScreen() {
   // 固化失败的非阻塞提示（§6.4）：内容已生成可读，但没存进库。
   const [persistWarn, setPersistWarn] = useState(false);
 
+  // 标记学完（Step 4 §6.4）。
+  const [completing, setCompleting] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    done: number;
+    total: number;
+    phaseCompletedTitle: string | null;
+    unlockedPhaseTitle: string | null;
+    nextUnitId: string | null;
+    nextUnitTitle: string | null;
+    spaceFinished: boolean;
+  } | null>(null);
+
   // 交互态：选中的块 / 提问面板开关 / 问题输入 / 请求中 / 回答 / 错误。
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -436,8 +450,66 @@ export default function UnitScreen() {
 
   const closeRecords = () => setRecordsOpen(false);
 
+  // 标记学完 → 写库 + 算完成反馈（§6.4）。
+  const onMarkDone = async () => {
+    if (!unit || completing) return;
+    setCompleting(true);
+    await markUnitDone(unit.id, unit.space_id);
+    setUnit((prev) => (prev ? { ...prev, status: 'done' } : prev));
+
+    const path = await fetchSpacePath(unit.space_id);
+    const total = path.phases.reduce((n, p) => n + p.units.length, 0);
+    const done = path.phases.reduce(
+      (n, p) => n + p.units.filter((u) => u.status === 'done').length,
+      0,
+    );
+    const myPhase =
+      path.phases.find((p) => p.units.some((u) => u.id === unit.id)) ?? null;
+    const phaseCompleted =
+      !!myPhase &&
+      myPhase.units.length > 0 &&
+      myPhase.units.every((u) => u.status === 'done');
+
+    let unlockedPhaseTitle: string | null = null;
+    if (phaseCompleted && myPhase) {
+      const sorted = [...path.phases].sort((a, b) => a.idx - b.idx);
+      const i = sorted.findIndex((p) => p.id === myPhase.id);
+      const nextPhase = sorted[i + 1];
+      if (nextPhase && !nextPhase.units.every((u) => u.status === 'done')) {
+        unlockedPhaseTitle = nextPhase.title;
+      }
+    }
+
+    const next = findNextUnit(path.phases);
+    const spaceFinished = total > 0 && done === total;
+
+    setFeedback({
+      done,
+      total,
+      phaseCompletedTitle: phaseCompleted ? (myPhase?.title ?? null) : null,
+      unlockedPhaseTitle,
+      nextUnitId: next?.id ?? null,
+      nextUnitTitle: next?.title ?? null,
+      spaceFinished,
+    });
+    setCompleting(false);
+  };
+
+  // 完成反馈里「继续下一个」→ 切到断点单元（单元页随 currentUnitId 变化自动重载）。
+  const goNextUnit = () => {
+    const id = feedback?.nextUnitId;
+    setFeedback(null);
+    if (id) setCurrentUnitId(id);
+  };
+
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
+      <Pressable
+        style={styles.backRow}
+        hitSlop={8}
+        onPress={() => router.back()}>
+        <Text style={styles.backText}>‹ 返回</Text>
+      </Pressable>
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={[
@@ -560,6 +632,26 @@ export default function UnitScreen() {
               <Text style={styles.emptyText}>
                 这条单元的 content 为空(可能还没生成)。
               </Text>
+            )}
+
+            {blocks.length > 0 && !generating && !genError && (
+              <View style={styles.markDoneWrap}>
+                {unit.status === 'done' ? (
+                  <Text style={styles.doneTag}>✓ 已学完本单元</Text>
+                ) : (
+                  <Pressable
+                    disabled={completing}
+                    style={[
+                      styles.markDoneBtn,
+                      completing && styles.markDoneBtnDisabled,
+                    ]}
+                    onPress={onMarkDone}>
+                    <Text style={styles.markDoneText}>
+                      {completing ? '正在标记…' : '✓ 标记学完'}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
             )}
           </View>
         )}
@@ -754,13 +846,121 @@ export default function UnitScreen() {
           )}
         </View>
       </Modal>
+
+      {/* 完成反馈（§6.4）：进度 +1、阶段解锁/结业、继续下一个 */}
+      <Modal visible={!!feedback} transparent animationType="fade">
+        <View style={styles.fbBackdrop}>
+          <View style={styles.fbCard}>
+            <Text style={styles.fbTick}>✓</Text>
+            <Text style={styles.fbTitle}>已学完本单元</Text>
+            <Text style={styles.fbProgress}>
+              进度 {feedback?.done ?? 0}/{feedback?.total ?? 0}
+            </Text>
+
+            {feedback?.spaceFinished ? (
+              <Text style={styles.fbNote}>🎉 恭喜!你已学完整个空间。</Text>
+            ) : feedback?.phaseCompletedTitle ? (
+              <Text style={styles.fbNote}>
+                「{feedback.phaseCompletedTitle}」完成
+                {feedback.unlockedPhaseTitle
+                  ? ` · 已解锁「${feedback.unlockedPhaseTitle}」`
+                  : ''}
+              </Text>
+            ) : feedback?.nextUnitTitle ? (
+              <Text style={styles.fbNote}>下一个:{feedback.nextUnitTitle}</Text>
+            ) : null}
+
+            <View style={styles.fbBtns}>
+              {feedback?.nextUnitId && (
+                <Pressable style={styles.fbPrimary} onPress={goNextUnit}>
+                  <Text style={styles.fbPrimaryText}>继续下一个</Text>
+                </Pressable>
+              )}
+              <Pressable
+                style={styles.fbSecondary}
+                onPress={() => {
+                  setFeedback(null);
+                  router.back();
+                }}>
+                <Text style={styles.fbSecondaryText}>返回</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Reader.paper },
+  backRow: { paddingHorizontal: 18, paddingTop: 6, paddingBottom: 2 },
+  backText: { fontFamily: sans, fontSize: 15, color: Reader.amberDeep, fontWeight: '600' },
   scroll: { flex: 1 },
+
+  markDoneWrap: { marginTop: 28, alignItems: 'center' },
+  markDoneBtn: {
+    alignSelf: 'stretch',
+    backgroundColor: Reader.amberDeep,
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  markDoneBtnDisabled: { opacity: 0.5 },
+  markDoneText: { fontFamily: sans, fontSize: 16, fontWeight: '700', color: '#fff' },
+  doneTag: {
+    fontFamily: sans,
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#2E7D32',
+    paddingVertical: 12,
+  },
+
+  // 完成反馈
+  fbBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 28,
+  },
+  fbCard: {
+    backgroundColor: Reader.paper,
+    borderRadius: 20,
+    padding: 26,
+    alignItems: 'center',
+    gap: 8,
+    maxWidth: 420,
+    width: '100%',
+  },
+  fbTick: { fontSize: 40, color: Reader.amberDeep },
+  fbTitle: { fontFamily: serif, fontSize: 20, fontWeight: '600', color: Reader.ink },
+  fbProgress: { fontFamily: sans, fontSize: 14, color: Reader.inkSoft },
+  fbNote: {
+    fontFamily: sans,
+    fontSize: 14,
+    lineHeight: 21,
+    color: Reader.amberDeep,
+    textAlign: 'center',
+    marginTop: 2,
+  },
+  fbBtns: { alignSelf: 'stretch', gap: 10, marginTop: 14 },
+  fbPrimary: {
+    backgroundColor: Reader.amberDeep,
+    borderRadius: 14,
+    paddingVertical: 13,
+    alignItems: 'center',
+  },
+  fbPrimaryText: { fontFamily: sans, fontSize: 15, fontWeight: '700', color: '#fff' },
+  fbSecondary: {
+    borderWidth: 1,
+    borderColor: Reader.line,
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    paddingVertical: 13,
+    alignItems: 'center',
+  },
+  fbSecondaryText: { fontFamily: sans, fontSize: 15, fontWeight: '600', color: Reader.inkBody },
   content: {
     paddingHorizontal: 22,
     paddingTop: 18,

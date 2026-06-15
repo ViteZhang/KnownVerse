@@ -117,18 +117,27 @@ export type SpacePath = {
   error: string | null;
 };
 
-/** 读最近创建的空间 + 其 phases/units（单空间阶段够用；多空间选择属 Step 4）。 */
-export async function fetchLatestSpacePath(): Promise<SpacePath> {
-  const sp = await supabase
-    .from('spaces')
-    .select('id,name,learning_type,created_at')
-    .order('created_at', { ascending: false })
-    .limit(1);
-  if (sp.error) return { space: null, phases: [], error: sp.error.message };
-  if (!sp.data || sp.data.length === 0)
-    return { space: null, phases: [], error: null };
-
-  const space = sp.data[0];
+/** 读某空间(或最近创建的空间)+ 其 phases/units。 */
+export async function fetchSpacePath(spaceId?: string): Promise<SpacePath> {
+  let space: { id: string; name: string; learning_type: string } | null = null;
+  if (spaceId) {
+    const one = await supabase
+      .from('spaces')
+      .select('id,name,learning_type')
+      .eq('id', spaceId)
+      .maybeSingle();
+    if (one.error) return { space: null, phases: [], error: one.error.message };
+    space = one.data;
+  } else {
+    const sp = await supabase
+      .from('spaces')
+      .select('id,name,learning_type,created_at')
+      .order('created_at', { ascending: false })
+      .limit(1);
+    if (sp.error) return { space: null, phases: [], error: sp.error.message };
+    space = sp.data?.[0] ?? null;
+  }
+  if (!space) return { space: null, phases: [], error: null };
   const ph = await supabase
     .from('phases')
     .select('id,idx,title,status')
@@ -154,4 +163,178 @@ export async function fetchLatestSpacePath(): Promise<SpacePath> {
   }));
 
   return { space, phases, error: null };
+}
+
+// ── 阶段解锁(读时计算,§6.3 / §2）──────────────────────────────────────
+export type ComputedPhase = PhaseWithUnits & {
+  computed: 'done' | 'active' | 'locked';
+};
+
+/**
+ * 按单元状态实时算阶段状态:
+ * - 全部单元 done → 'done'
+ * - 非 done 且之前阶段都 done → 'active'(当前可学)
+ * - 之前还有没学完的 → 'locked'
+ */
+export function computePhaseStatuses(phases: PhaseWithUnits[]): ComputedPhase[] {
+  let priorAllDone = true;
+  return phases.map((p) => {
+    const allDone = p.units.length > 0 && p.units.every((u) => u.status === 'done');
+    let computed: 'done' | 'active' | 'locked';
+    if (allDone) {
+      computed = 'done';
+    } else if (priorAllDone) {
+      computed = 'active';
+      priorAllDone = false;
+    } else {
+      computed = 'locked';
+    }
+    return { ...p, computed };
+  });
+}
+
+/** 断点单元:按 (phase.idx, unit.idx) 顺序第一个未完成的单元(phases 须已按 idx 排序)。 */
+export function findNextUnit(phases: PhaseWithUnits[]): PathUnit | null {
+  for (const p of phases) {
+    for (const u of p.units) {
+      if (u.status !== 'done') return u;
+    }
+  }
+  return null;
+}
+
+// ── 结业统计（§6.6）──────────────────────────────────────────────────
+export type GraduationStats = {
+  spaceName: string;
+  unitCount: number;
+  questionCount: number;
+  weeks: number;
+};
+
+export async function fetchGraduationStats(
+  spaceId: string,
+): Promise<{ stats: GraduationStats | null; error: string | null }> {
+  const sp = await supabase
+    .from('spaces')
+    .select('name,created_at')
+    .eq('id', spaceId)
+    .maybeSingle();
+  if (sp.error) return { stats: null, error: sp.error.message };
+  if (!sp.data) return { stats: null, error: '空间不存在' };
+
+  const un = await supabase
+    .from('units')
+    .select('id', { count: 'exact', head: true })
+    .eq('space_id', spaceId);
+  const q = await supabase
+    .from('questions')
+    .select('id', { count: 'exact', head: true })
+    .eq('space_id', spaceId);
+
+  const created = new Date(sp.data.created_at).getTime();
+  const weeks = Math.max(
+    1,
+    Math.ceil((Date.now() - created) / (7 * 24 * 3600 * 1000)),
+  );
+
+  return {
+    stats: {
+      spaceName: sp.data.name,
+      unitCount: un.count ?? 0,
+      questionCount: q.count ?? 0,
+      weeks,
+    },
+    error: null,
+  };
+}
+
+// ── 标记学完（§6.4）──────────────────────────────────────────────────
+export async function markUnitDone(
+  unitId: string,
+  spaceId: string,
+): Promise<{ ok: boolean; error: string | null }> {
+  const up = await supabase
+    .from('units')
+    .update({ status: 'done' })
+    .eq('id', unitId);
+  if (up.error) return { ok: false, error: up.error.message };
+
+  // 底账(尽力而为)。
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (session?.user) {
+    const ev = await supabase.from('learning_events').insert({
+      user_id: session.user.id,
+      space_id: spaceId,
+      type: 'unit_completed',
+      payload: { unitId },
+    });
+    if (ev.error) console.warn('[learning_events] unit_completed:', ev.error.message);
+  }
+  return { ok: true, error: null };
+}
+
+// ── 首页空间卡片(进度 + 断点,读时计算,§2）────────────────────────────
+export type SpaceCard = {
+  id: string;
+  name: string;
+  learningType: string;
+  total: number;
+  done: number;
+  nextUnitTitle: string | null; // 断点单元(第一个未完成)
+  finished: boolean;
+};
+
+export async function fetchSpacesOverview(): Promise<{
+  spaces: SpaceCard[];
+  error: string | null;
+}> {
+  const sp = await supabase
+    .from('spaces')
+    .select('id,name,learning_type,created_at')
+    .order('created_at', { ascending: false });
+  if (sp.error) return { spaces: [], error: sp.error.message };
+  const spaces = sp.data ?? [];
+  if (spaces.length === 0) return { spaces: [], error: null };
+
+  const ids = spaces.map((s: any) => s.id);
+  const ph = await supabase
+    .from('phases')
+    .select('id,space_id,idx')
+    .in('space_id', ids);
+  const un = await supabase
+    .from('units')
+    .select('id,space_id,phase_id,idx,title,status')
+    .in('space_id', ids);
+  if (ph.error) return { spaces: [], error: ph.error.message };
+  if (un.error) return { spaces: [], error: un.error.message };
+
+  const phaseIdx = new Map<string, number>(
+    (ph.data ?? []).map((p: any) => [p.id, p.idx]),
+  );
+
+  const cards: SpaceCard[] = spaces.map((s: any) => {
+    const units = (un.data ?? []).filter((u: any) => u.space_id === s.id);
+    // 按 (phase.idx, unit.idx) 排序
+    const sorted = units.slice().sort((a: any, b: any) => {
+      const pa = phaseIdx.get(a.phase_id) ?? 0;
+      const pb = phaseIdx.get(b.phase_id) ?? 0;
+      return pa !== pb ? pa - pb : a.idx - b.idx;
+    });
+    const total = sorted.length;
+    const done = sorted.filter((u: any) => u.status === 'done').length;
+    const next = sorted.find((u: any) => u.status !== 'done');
+    return {
+      id: s.id,
+      name: s.name,
+      learningType: s.learning_type,
+      total,
+      done,
+      nextUnitTitle: next?.title ?? null,
+      finished: total > 0 && done === total,
+    };
+  });
+
+  return { spaces: cards, error: null };
 }
