@@ -50,13 +50,21 @@ export type InterviewResult =
 
 const INTERVIEW_FALLBACK = '访谈服务暂时不可用，请稍后再试。';
 
+async function currentUserId(): Promise<string | undefined> {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  return session?.user?.id;
+}
+
 export async function interviewNext(
   initialInput: string,
   history: InterviewTurn[],
 ): Promise<InterviewResult> {
   try {
+    const userId = await currentUserId();
     const { data, error } = await supabase.functions.invoke('ai-task', {
-      body: { task: 'interview_next', initialInput, history },
+      body: { task: 'interview_next', initialInput, history, userId },
     });
     if (error) return { status: null, question: '', error: INTERVIEW_FALLBACK };
     if (data && (data.status === 'ask' || data.status === 'done')) {
@@ -95,14 +103,32 @@ export async function summarizeUnderstanding(
   history: InterviewTurn[],
 ): Promise<SummarizeResult> {
   try {
+    const userId = await currentUserId();
     const { data, error } = await supabase.functions.invoke('ai-task', {
-      body: { task: 'summarize_understanding', initialInput, history },
+      body: { task: 'summarize_understanding', initialInput, history, userId },
     });
     if (error) return { data: null, error: SUMMARIZE_FALLBACK };
     if (data && data.static) return { data: data as Understanding, error: null };
     return { data: null, error: SUMMARIZE_FALLBACK };
   } catch {
     return { data: null, error: SUMMARIZE_FALLBACK };
+  }
+}
+
+// ── 抽取用户级记忆（task='extract_user_memory', 迭代 §5.3）──────────────
+// 访谈结束后顺手抽取「关于这个人」的稳定属性并合并写回。失败不阻塞主流程。
+export async function extractUserMemory(
+  initialInput: string,
+  history: InterviewTurn[],
+): Promise<void> {
+  try {
+    const userId = await currentUserId();
+    if (!userId) return;
+    await supabase.functions.invoke('ai-task', {
+      body: { task: 'extract_user_memory', initialInput, history, userId },
+    });
+  } catch {
+    // 静默失败:用户记忆是增强项,不该影响建空间主流程。
   }
 }
 

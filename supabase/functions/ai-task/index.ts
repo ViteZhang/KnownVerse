@@ -245,6 +245,7 @@ function buildProfileSnippet(s: Record<string, any> | null): string {
 
 // 组装提示词（施工 §3.1）。
 function buildAskMessages(args: {
+  memorySnippet: string;
   profileSnippet: string;
   sectionContext: string;
   selectedText: string;
@@ -261,8 +262,11 @@ function buildAskMessages(args: {
     '- 涉及不确定的事实(具体数据、最新信息),诚实说明不确定,不要编造',
   ];
 
+  if (args.memorySnippet) {
+    sys.push('', '[关于用户(跨空间稳定属性)]', args.memorySnippet);
+  }
   if (args.profileSnippet) {
-    sys.push('', '[学习者画像]', args.profileSnippet);
+    sys.push('', '[学习者画像(本目标)]', args.profileSnippet);
   }
 
   const ctx: string[] = [];
@@ -294,10 +298,129 @@ async function sbRest(query: string): Promise<any[]> {
   }
 }
 
+// ── 用户级记忆(迭代 §5):跨空间,记关于「这个人」的稳定属性 ──────────────
+// 用 service-role 直读/写 app_users.memory,函数内统一注入(关于人)+ space_profiles(关于目标)。
+
+async function fetchOwnerUserId(spaceId: string): Promise<string | null> {
+  if (!spaceId) return null;
+  const rows = await sbRest(`spaces?select=user_id&id=eq.${spaceId}&limit=1`);
+  return rows?.[0]?.user_id ?? null;
+}
+
+async function fetchUserMemoryByUserId(
+  userId: string,
+): Promise<Record<string, any> | null> {
+  if (!userId) return null;
+  const rows = await sbRest(`app_users?select=memory&id=eq.${userId}&limit=1`);
+  return rows?.[0]?.memory ?? null;
+}
+
+async function fetchUserMemoryBySpace(
+  spaceId: string,
+): Promise<Record<string, any> | null> {
+  const uid = await fetchOwnerUserId(spaceId);
+  return uid ? fetchUserMemoryByUserId(uid) : null;
+}
+
+async function patchUserMemory(
+  userId: string,
+  memory: Record<string, unknown>,
+): Promise<boolean> {
+  const url = Deno.env.get('SUPABASE_URL');
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!url || !key || !userId) return false;
+  try {
+    const resp = await fetch(`${url}/rest/v1/app_users?id=eq.${userId}`, {
+      method: 'PATCH',
+      headers: {
+        apikey: key,
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/json',
+        Prefer: 'return=minimal',
+      },
+      body: JSON.stringify({ memory }),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+// 把 memory 拼成简短「关于用户」片段;空字段省略,不输出 "null"。
+function buildMemorySnippet(m: Record<string, any> | null): string {
+  if (!m || typeof m !== 'object') return '';
+  const lines: string[] = [];
+  if (m.profession) lines.push(`职业:${m.profession}`);
+  if (m.background) lines.push(`背景:${m.background}`);
+  const toStr = (v: unknown) =>
+    Array.isArray(v) ? v.join('、') : v ? String(v) : '';
+  const gp = m.general_preferences ?? {};
+  const style = toStr(gp.style);
+  const avoid = toStr(gp.avoid);
+  if (style || avoid) {
+    const parts = [style && `偏好 ${style}`, avoid && `避免 ${avoid}`].filter(Boolean);
+    lines.push(`通用学习偏好:${parts.join(';')}`);
+  }
+  const notes = Array.isArray(m.notes) ? m.notes.filter(Boolean) : [];
+  if (notes.length) lines.push(`备注:${notes.join(';')}`);
+  return lines.join('\n');
+}
+
+// 合并新抽取的用户记忆到已有 memory(浅合并;notes/style/avoid 取去重并集)。
+function mergeMemory(
+  base: Record<string, any> | null,
+  patch: Record<string, any> | null,
+): Record<string, any> {
+  const out: Record<string, any> = { ...(base ?? {}) };
+  if (!patch || typeof patch !== 'object') return out;
+  const uniq = (a: unknown, b: unknown) =>
+    Array.from(
+      new Set(
+        [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])].filter(
+          Boolean,
+        ),
+      ),
+    );
+  for (const [k, v] of Object.entries(patch)) {
+    if (v == null || v === '') continue;
+    if (k === 'notes') {
+      out.notes = uniq(out.notes, v);
+    } else if (k === 'general_preferences' && typeof v === 'object') {
+      const prev = out.general_preferences ?? {};
+      out.general_preferences = {
+        ...prev,
+        ...(v as any),
+        style: uniq(prev.style, (v as any).style),
+        avoid: uniq(prev.avoid, (v as any).avoid),
+      };
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+// 抽取「关于用户本人」的稳定属性(迭代 §5.3 生成)。
+const EXTRACT_MEMORY_SYSTEM = [
+  '从这次入学访谈里抽取关于「这个用户本人」的稳定属性(换个学习目标也依然成立的),',
+  '用于让 AI 以后更懂他。只抽人本身的稳定信息,不要抽与某个具体学习目标绑定的内容。',
+  '',
+  '只在访谈里有明确依据时才写,没依据的字段省略或给空,绝不编造。',
+  '只输出 JSON,不要任何额外文字:',
+  '{',
+  '  "background":"一句话职业/教育背景,如 8 年互联网产品经理、CS 本科",',
+  '  "profession":"当前职业,如 产品经理",',
+  '  "general_preferences":{"style":["通用学习风格,如 案例驱动"],"avoid":["通用忌讳,如 纯理论堆砌"]},',
+  '  "language":"zh",',
+  '  "notes":["其它稳定的小事实,如 偏好用已有工作经验类比"]',
+  '}',
+].join('\n');
+
 const ALLOWED_BLOCK_TYPES = ['guide', 'goals', 'h2', 'h3', 'para', 'card'];
 
 // 组装「知识职业型」单元生成提示词（施工 §3.1 + 模板规范 §5.3）。
 function buildGenUnitMessages(args: {
+  memorySnippet: string;
   profileStatic: Record<string, any> | null;
   unitTitle: string;
   phaseTitle: string | null;
@@ -317,8 +440,9 @@ function buildGenUnitMessages(args: {
     '- 语言简洁、有阅读感,不堆砌;涉及快速变化的信息(工具/数据)提示用户核实,不编造',
   ];
 
+  if (args.memorySnippet) sys.push('', '[关于用户(跨空间稳定属性)]', args.memorySnippet);
   const snippet = buildProfileSnippet(args.profileStatic);
-  if (snippet) sys.push('', '[学习者画像]', snippet);
+  if (snippet) sys.push('', '[学习者画像(本目标)]', snippet);
 
   const pos: string[] = [];
   if (args.phaseTitle) pos.push(`所属阶段:${args.phaseTitle}`);
@@ -445,6 +569,7 @@ const SUMMARIZE_SYSTEM = [
 // 任务:生成路径(依据《模板规范》§5.2 知识职业型路径模板）。
 function buildGenPathMessages(
   profileStatic: Record<string, any> | null,
+  memorySnippet: string,
 ): ChatMessage[] {
   const sys: string[] = [
     '你在为「学径」生成一条「知识职业型」的专属学习路径——只排阶段和单元的标题,不写正文。',
@@ -456,6 +581,8 @@ function buildGenPathMessages(
     '- 充分利用学习者的职业背景,让单元尽量贴合其真实工作场景。',
     '- 阶段数 / 单元数贴合其目标与可投入时间,不要套死;若有期限则按周推进。',
   ];
+
+  if (memorySnippet) sys.push('', '[关于用户(跨空间稳定属性)]', memorySnippet);
 
   if (profileStatic) {
     const lines: string[] = [];
@@ -534,11 +661,14 @@ Deno.serve(async (req) => {
             ? body.question
             : '这个和微调到底有什么区别?能用我做产品的经验来理解吗?';
 
-        // 注入学习者画像(灵魂所在)。
+        // 注入用户记忆(关于人)+ 学习者画像(关于本目标)。
         const profileStatic = await fetchProfileStatic(spaceId);
         const profileSnippet = buildProfileSnippet(profileStatic);
+        const userMemory = await fetchUserMemoryBySpace(spaceId);
+        const memorySnippet = buildMemorySnippet(userMemory);
 
         const messages = buildAskMessages({
+          memorySnippet,
           profileSnippet,
           sectionContext,
           selectedText,
@@ -547,8 +677,12 @@ Deno.serve(async (req) => {
 
         try {
           const answer = await callLLM({ tier: 'light', messages });
-          // usedProfile 仅用于本步验证「画像有没有真的注入」,不含敏感信息。
-          return json({ answer, usedProfile: Boolean(profileSnippet) });
+          // usedProfile/usedMemory 仅用于验证注入是否生效,不含敏感信息。
+          return json({
+            answer,
+            usedProfile: Boolean(profileSnippet),
+            usedMemory: Boolean(memorySnippet),
+          });
         } catch (llmErr) {
           // 友好文案给前端;真实报错只进函数日志(supabase functions logs)。
           console.error('[ask] callLLM 失败:', llmErr);
@@ -573,6 +707,8 @@ Deno.serve(async (req) => {
           if (!unit) return json({ error: '未找到该单元' }, 404);
 
           const profileStatic = await fetchProfileStatic(spaceId);
+          const userMemory = await fetchUserMemoryBySpace(spaceId);
+          const memorySnippet = buildMemorySnippet(userMemory);
 
           let phaseTitle: string | null = null;
           let prevUnitTitle: string | null = null;
@@ -591,6 +727,7 @@ Deno.serve(async (req) => {
 
           // 2) 组装提示词。
           const messages = buildGenUnitMessages({
+            memorySnippet,
             profileStatic,
             unitTitle: unit.title ?? '(未命名单元)',
             phaseTitle,
@@ -656,8 +793,15 @@ Deno.serve(async (req) => {
 
       case 'interview_next': {
         try {
+          // 注入用户记忆:新建空间时把已知背景作为已知信息,少问、别再问一遍(§5.3)。
+          const memSnippet = buildMemorySnippet(
+            await fetchUserMemoryByUserId(body?.userId ?? ''),
+          );
+          const sysContent = memSnippet
+            ? `${INTERVIEW_SYSTEM}\n\n[已知该用户的稳定信息——视为已 filled,不要再问这些,可据此把问题问得更具体]\n${memSnippet}`
+            : INTERVIEW_SYSTEM;
           const messages: ChatMessage[] = [
-            { role: 'system', content: INTERVIEW_SYSTEM },
+            { role: 'system', content: sysContent },
             ...dialogueMessages(body?.initialInput ?? '', body?.history ?? []),
           ];
           const raw = await callLLM({ tier: 'light', json: true, messages });
@@ -672,8 +816,14 @@ Deno.serve(async (req) => {
 
       case 'summarize_understanding': {
         try {
+          const memSnippet = buildMemorySnippet(
+            await fetchUserMemoryByUserId(body?.userId ?? ''),
+          );
+          const sysContent = memSnippet
+            ? `${SUMMARIZE_SYSTEM}\n\n[已知该用户的稳定信息,可用于补全画像,但仍只写访谈+这些信息里有依据的内容]\n${memSnippet}`
+            : SUMMARIZE_SYSTEM;
           const messages: ChatMessage[] = [
-            { role: 'system', content: SUMMARIZE_SYSTEM },
+            { role: 'system', content: sysContent },
             ...dialogueMessages(body?.initialInput ?? '', body?.history ?? []),
           ];
           const raw = await callLLM({ tier: 'strong', json: true, messages });
@@ -685,17 +835,46 @@ Deno.serve(async (req) => {
         }
       }
 
+      // 抽取用户级记忆并合并写回 app_users.memory(迭代 §5.3)。
+      // 入参:userId + initialInput + history(访谈对话)。客户端在访谈结束后调用。
+      case 'extract_user_memory': {
+        const userId: string = body?.userId ?? '';
+        if (!userId) return json({ error: '缺少 userId' }, 400);
+        try {
+          const messages: ChatMessage[] = [
+            { role: 'system', content: EXTRACT_MEMORY_SYSTEM },
+            ...dialogueMessages(body?.initialInput ?? '', body?.history ?? []),
+          ];
+          const raw = await callLLM({ tier: 'light', json: true, messages });
+          const extracted = parseJSONObject(raw);
+          const base = await fetchUserMemoryByUserId(userId);
+          const merged = mergeMemory(base, extracted);
+          const ok = await patchUserMemory(userId, merged);
+          return json({ ok, memory: merged });
+        } catch (e) {
+          console.error('[extract_user_memory] 失败:', e);
+          // 抽取失败不该阻塞用户主流程,返回 200 + ok:false。
+          return json({ ok: false, memory: null });
+        }
+      }
+
       case 'gen_path': {
         const spaceId: string = body?.spaceId ?? '';
         if (!spaceId) return json({ error: '缺少 spaceId' }, 400);
         try {
           const profileStatic = await fetchProfileStatic(spaceId);
-          const messages = buildGenPathMessages(profileStatic);
+          const userMemory = await fetchUserMemoryBySpace(spaceId);
+          const memorySnippet = buildMemorySnippet(userMemory);
+          const messages = buildGenPathMessages(profileStatic, memorySnippet);
           const raw = await callLLM({ tier: 'light', json: true, messages });
           const obj = parseJSONObject(raw);
           const phases = Array.isArray(obj?.phases) ? obj.phases : [];
           if (phases.length === 0) throw new Error('phases 为空');
-          return json({ phases, usedProfile: Boolean(profileStatic) });
+          return json({
+            phases,
+            usedProfile: Boolean(profileStatic),
+            usedMemory: Boolean(memorySnippet),
+          });
         } catch (e) {
           console.error('[gen_path] 失败:', e);
           return json({ error: '生成路径失败,请稍后重试。' }, 500);

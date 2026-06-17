@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import * as Clipboard from 'expo-clipboard';
 
+import { AboutMeView } from '@/components/about-me-view';
 import { signOut } from '@/lib/auth';
 import { fetchMyInvites, InviteCode } from '@/lib/invites';
 import { supabase } from '@/lib/supabase';
@@ -43,6 +44,7 @@ export function ProfileView({
   const [codes, setCodes] = useState<InviteCode[]>([]);
   const [remaining, setRemaining] = useState(0);
   const [copied, setCopied] = useState<string | null>(null);
+  const [aboutOpen, setAboutOpen] = useState(false);
 
   useEffect(() => {
     if (!visible) return;
@@ -92,11 +94,21 @@ export function ProfileView({
             </View>
           </View>
 
+          {/* 关于我（迭代 §5.4）：AI 对你的了解，可查看 / 编辑 / 删除 */}
           <View style={styles.settings}>
-            {SETTINGS.map((label, i) => (
+            <Pressable
+              style={styles.settingRow}
+              onPress={() => setAboutOpen(true)}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.settingLabel}>关于我</Text>
+                <Text style={styles.settingSub}>AI 对你的了解，让生成更贴合你</Text>
+              </View>
+              <Text style={styles.chevron}>›</Text>
+            </Pressable>
+            {SETTINGS.map((label) => (
               <View
                 key={label}
-                style={[styles.settingRow, i > 0 && styles.settingDivider]}>
+                style={[styles.settingRow, styles.settingDivider]}>
                 <Text style={styles.settingLabel}>{label}</Text>
                 <Text style={styles.chevron}>›</Text>
               </View>
@@ -143,6 +155,8 @@ export function ProfileView({
             <Text style={styles.signOutText}>退出登录</Text>
           </Pressable>
         </ScrollView>
+
+        <AboutMeView visible={aboutOpen} onClose={() => setAboutOpen(false)} />
       </View>
     </Modal>
   );
@@ -198,6 +212,7 @@ const styles = StyleSheet.create({
   },
   settingDivider: { borderTopWidth: 1, borderTopColor: C.line },
   settingLabel: { fontSize: 15, color: C.ink },
+  settingSub: { fontSize: 12, color: C.inkFaint, marginTop: 3 },
   chevron: { fontSize: 18, color: C.inkFaint },
   inviteCard: {
     backgroundColor: C.card,

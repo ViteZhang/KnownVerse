@@ -17,6 +17,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
+  extractUserMemory,
   genPath,
   interviewNext,
   InterviewTurn,
@@ -123,6 +124,9 @@ export function NewSpaceFlow({
         setError(res.error);
         return; // 停在 summarizing,显示错误 + 重试
       }
+      // 访谈结束顺手抽取「关于这个人」的用户级记忆并合并写回（§5.3）。
+      // 不 await：记忆是增强项，不阻塞「对你的理解」展示。
+      extractUserMemory(firstInput, hist);
       const u = res.data;
       setSpaceName(u.space_name ?? '');
       setGoalDomain(u.static?.goal?.domain ?? null);
