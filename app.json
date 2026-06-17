@@ -8,9 +8,11 @@
     "scheme": "learnpath",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "bundleIdentifier": "com.dreamerlab.learnpath.app"
     },
     "android": {
+      "package": "com.learnpath.app",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -39,6 +41,19 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "4ef67107-17a4-444c-8201-301182844eff"
+      }
+    },
+    "owner": "zhangzhaoplus",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/4ef67107-17a4-444c-8201-301182844eff"
     }
   }
 }
