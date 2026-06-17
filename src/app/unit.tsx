@@ -62,6 +62,13 @@ function blockText(b: ContentBlock): string {
   return typeof (b as any).text === 'string' ? (b as any).text : '';
 }
 
+// 断句（迭代 §6 长按选句）：在中英文句末标点/换行后切，保留标点，
+// 拼回去要与原文一致（直接渲染这些片段不丢字、不改版式）。
+function splitSentences(text: string): string[] {
+  const parts = text.match(/[^。！？；…!?;\n]*[。！？；…!?;\n]+|[^。！？；…!?;\n]+$/g);
+  return parts && parts.length > 0 ? parts : [text];
+}
+
 // 拼「所在小节」上下文（施工 §3 入参 sectionContext）：
 // 从选中块往上找最近的标题作为节首，往下找下一个标题作为节尾，
 // 把这一节内的文本拼起来并做长度上限截断。
@@ -194,27 +201,79 @@ function BlockInner({ block }: { block: ContentBlock }) {
   }
 }
 
-/** 可点段落包裹：点中 → 高亮（施工 §2.2）。非可点块原样返回。 */
+/** 把一段文字渲染成「逐句可长按」的内联 spans（迭代 §6）。
+ *  轻点任一句 → 选中整段（快捷方式）；长按某句 → 只选中那一句。 */
+function SentenceSpans({
+  text,
+  index,
+  selSentence,
+  onSelect,
+  onSelectSentence,
+}: {
+  text: string;
+  index: number;
+  selSentence: number | null;
+  onSelect: (index: number) => void;
+  onSelectSentence: (index: number, si: number, text: string) => void;
+}) {
+  const sentences = splitSentences(text);
+  return (
+    <>
+      {sentences.map((s, si) => (
+        <Text
+          key={si}
+          onPress={() => onSelect(index)}
+          onLongPress={() => onSelectSentence(index, si, s.trim())}
+          style={selSentence === si ? styles.sentenceActive : undefined}>
+          {s}
+        </Text>
+      ))}
+    </>
+  );
+}
+
+/** 可点段落包裹（施工 §2.2 + 迭代 §6）：轻点整段高亮，长按选句精确提问。
+ *  非可点块原样返回。 */
 function Block({
   block,
   index,
   selected,
+  selSentence,
   onSelect,
+  onSelectSentence,
 }: {
   block: ContentBlock;
   index: number;
   selected: boolean;
+  selSentence: number | null;
   onSelect: (index: number) => void;
+  onSelectSentence: (index: number, si: number, text: string) => void;
 }) {
   if (!isSelectable(block.type)) {
     return <BlockInner block={block} />;
   }
+  // 整段选中（非选句）才给外框高亮；选句时高亮落在那一句的底色上。
+  const blockActive = selected && selSentence == null;
+  const spans = (
+    <SentenceSpans
+      text={blockText(block)}
+      index={index}
+      selSentence={selected ? selSentence : null}
+      onSelect={onSelect}
+      onSelectSentence={onSelectSentence}
+    />
+  );
+  if (block.type === 'card') {
+    return (
+      <View style={[styles.card, blockActive && styles.cardSelected]}>
+        <Text style={styles.cardText}>{spans}</Text>
+      </View>
+    );
+  }
   return (
-    <Pressable
-      onPress={() => onSelect(index)}
-      style={[styles.selWrap, selected && styles.selWrapActive]}>
-      <BlockInner block={block} />
-    </Pressable>
+    <View style={[styles.selWrap, blockActive && styles.selWrapActive]}>
+      <Text style={styles.para}>{spans}</Text>
+    </View>
   );
 }
 
@@ -251,6 +310,9 @@ export default function UnitScreen() {
 
   // 交互态：选中的块 / 提问面板开关 / 问题输入 / 请求中 / 回答 / 错误。
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  // 迭代 §6：块内选中的句序号(null=整段)；selectedText 为精确选区文本。
+  const [selSentence, setSelSentence] = useState<number | null>(null);
+  const [selectedText, setSelectedText] = useState('');
   const [panelOpen, setPanelOpen] = useState(false);
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
@@ -325,6 +387,8 @@ export default function UnitScreen() {
   const load = useCallback(async () => {
     setLoading(true);
     setSelectedIndex(null);
+    setSelSentence(null);
+    setSelectedText('');
     setGenError(null);
 
     // 1) 先确保以测试用户登录（Step 0 临时手段），这样读取才能通过 RLS。
@@ -373,11 +437,33 @@ export default function UnitScreen() {
 
   const selectedBlock =
     selectedIndex != null ? blocks[selectedIndex] : undefined;
-  const selectedText = selectedBlock ? blockText(selectedBlock) : '';
 
+  const clearSelection = () => {
+    setSelectedIndex(null);
+    setSelSentence(null);
+    setSelectedText('');
+  };
+
+  // 轻点整段（快捷方式）：再次点同一段且当前是整段选中 → 取消。
   const onSelectBlock = (index: number) => {
-    // 再次点同一段 → 取消选中。
-    setSelectedIndex((prev) => (prev === index ? null : index));
+    if (selectedIndex === index && selSentence == null) {
+      clearSelection();
+      return;
+    }
+    setSelectedIndex(index);
+    setSelSentence(null);
+    setSelectedText(blockText(blocks[index]));
+  };
+
+  // 长按某句（迭代 §6 主交互）：精确选中该句作为 selected_text。
+  const onSelectSentence = (index: number, si: number, text: string) => {
+    if (selectedIndex === index && selSentence === si) {
+      clearSelection();
+      return;
+    }
+    setSelectedIndex(index);
+    setSelSentence(si);
+    setSelectedText(text);
   };
 
   const openPanel = () => {
@@ -605,7 +691,9 @@ export default function UnitScreen() {
                     block={block}
                     index={i}
                     selected={selectedIndex === i}
+                    selSentence={selSentence}
                     onSelect={onSelectBlock}
+                    onSelectSentence={onSelectSentence}
                   />
                 ))}
                 {generating ? (
@@ -615,7 +703,7 @@ export default function UnitScreen() {
                   </View>
                 ) : (
                   <Text style={styles.tapHint}>
-                    点击段落或卡片即可向 AI 提问
+                    长按选中某句话即可精准问 AI（轻点整段也行）
                   </Text>
                 )}
               </>
@@ -667,7 +755,7 @@ export default function UnitScreen() {
             </Text>
           </View>
           <Pressable
-            onPress={() => setSelectedIndex(null)}
+            onPress={clearSelection}
             hitSlop={10}
             style={styles.actionClose}>
             <Text style={styles.actionCloseText}>×</Text>
@@ -1125,6 +1213,14 @@ const styles = StyleSheet.create({
   },
   selWrapActive: {
     backgroundColor: Reader.selBg,
+    borderColor: Reader.selBorder,
+  },
+  // 长按选句高亮（迭代 §6）：内联底色，稍重于整段以示精确。
+  sentenceActive: {
+    backgroundColor: 'rgba(221,149,39,0.24)',
+  },
+  cardSelected: {
+    borderWidth: 1,
     borderColor: Reader.selBorder,
   },
   tapHint: {
