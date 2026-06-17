@@ -73,7 +73,7 @@ export function AuthScreen() {
           { paddingTop: insets.top + 40, paddingBottom: insets.bottom + 24 },
         ]}
         keyboardShouldPersistTaps="handled">
-        <Text style={styles.wordmark}>学径</Text>
+        <Text style={styles.wordmark}>知识宇宙</Text>
         <Text style={styles.tagline}>从一个目标开始,边学边问。</Text>
 
         {/* 登录 / 激活 切换 */}

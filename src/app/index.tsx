@@ -96,7 +96,7 @@ export default function HomeScreen() {
       {/* 顶栏 */}
       <View style={styles.topbar}>
         <View>
-          <Text style={styles.wordmark}>学径</Text>
+          <Text style={styles.wordmark}>知识宇宙</Text>
           <Text style={styles.greeting}>继续你的学习</Text>
         </View>
         <Pressable
@@ -206,6 +206,11 @@ export default function HomeScreen() {
           reload();
         }}
         onNewSpace={tryNewSpace}
+        onReview={() => {
+          // 结业页"回到空间复习" → 进入该空间路径页(已完成单元可重读)
+          setPathSpaceId(gradSpaceId);
+          setPathOpen(true);
+        }}
       />
       {/* 空间上限提示（§7.5） */}
       <Modal visible={limitOpen} transparent animationType="fade">

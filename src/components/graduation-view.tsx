@@ -30,11 +30,13 @@ export function GraduationView({
   spaceId,
   onClose,
   onNewSpace,
+  onReview,
 }: {
   visible: boolean;
   spaceId: string | null;
   onClose: () => void;
   onNewSpace: () => void;
+  onReview: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
@@ -85,6 +87,14 @@ export function GraduationView({
             </View>
 
             <View style={styles.btns}>
+              <Pressable
+                style={styles.secondaryBtn}
+                onPress={() => {
+                  onClose();
+                  setTimeout(onReview, 250);
+                }}>
+                <Text style={styles.secondaryText}>回到空间复习</Text>
+              </Pressable>
               <Pressable
                 style={styles.secondaryBtn}
                 onPress={() => setRecordsOpen(true)}>

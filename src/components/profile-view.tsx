@@ -29,7 +29,7 @@ const C = {
   danger: '#B23B3B',
 } as const;
 
-const SETTINGS = ['通用设置', '关于学径', '帮助与反馈'];
+const SETTINGS = ['通用设置', '关于知识宇宙', '帮助与反馈'];
 
 export function ProfileView({
   visible,
