@@ -313,7 +313,7 @@ const styles = StyleSheet.create({
   continueLine: { fontSize: 13, color: C.inkSoft },
 
   primaryBtn: {
-    backgroundColor: C.accent,
+    backgroundColor: C.ink,
     borderRadius: 14,
     paddingVertical: 14,
     paddingHorizontal: 24,
@@ -350,7 +350,7 @@ const styles = StyleSheet.create({
   limitTitle: { fontSize: 18, fontWeight: '700', color: C.ink },
   limitText: { fontSize: 15, lineHeight: 23, color: C.inkSoft },
   limitBtn: {
-    backgroundColor: C.accent,
+    backgroundColor: C.ink,
     borderRadius: 12,
     paddingVertical: 13,
     alignItems: 'center',

@@ -208,6 +208,15 @@ export function findNextUnit(phases: PhaseWithUnits[]): PathUnit | null {
   return null;
 }
 
+// ── 删除空间（迭代 §7）。RLS 允许 owner 删自己的;DB 级联删 profiles/phases/units/questions/events。
+export async function deleteSpace(
+  spaceId: string,
+): Promise<{ ok: boolean; error: string | null }> {
+  const del = await supabase.from('spaces').delete().eq('id', spaceId);
+  if (del.error) return { ok: false, error: del.error.message };
+  return { ok: true, error: null };
+}
+
 // ── 结业统计（§6.6）──────────────────────────────────────────────────
 export type GraduationStats = {
   spaceName: string;

@@ -251,7 +251,7 @@ const styles = StyleSheet.create({
   },
   error: { fontSize: 13, color: C.danger, lineHeight: 19 },
   primaryBtn: {
-    backgroundColor: C.accent,
+    backgroundColor: C.ink,
     borderRadius: 12,
     paddingVertical: 15,
     alignItems: 'center',

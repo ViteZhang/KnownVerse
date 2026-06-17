@@ -4,7 +4,9 @@
 import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -239,17 +241,17 @@ export function NewSpaceFlow({
       animationType="slide"
       onRequestClose={close}
       transparent={false}>
-      <View style={[styles.root, { paddingTop: insets.top }]}>
+      <KeyboardAvoidingView
+        style={[styles.root, { paddingTop: insets.top }]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         {/* 顶栏 */}
         <View style={styles.topbar}>
           <Text style={styles.topTitle}>
-            {step === 'input'
-              ? '新建学习空间'
-              : step === 'confirm'
-                ? '对你的理解'
-                : step === 'creating' || step === 'created'
-                  ? '生成学习路径'
-                  : '入学访谈'}
+            {step === 'confirm'
+              ? '对你的理解'
+              : step === 'creating' || step === 'created'
+                ? '生成学习路径'
+                : '新建学习空间'}
           </Text>
           <Pressable onPress={close} hitSlop={10}>
             <Text style={styles.close}>关闭</Text>
@@ -261,9 +263,7 @@ export function NewSpaceFlow({
           <ScrollView
             contentContainerStyle={styles.inputPage}
             keyboardShouldPersistTaps="handled">
-            <Text style={styles.lead}>
-              想学什么？一句话或一段话都行。
-            </Text>
+            <Text style={styles.lead}>你想学什么？</Text>
             <Text style={styles.leadSub}>
               说说你想学什么、现在的基础、想学到什么程度、大概每周多少时间——
               知道得越多,后面问得越少。
@@ -446,7 +446,7 @@ export function NewSpaceFlow({
             </Pressable>
           </View>
         )}
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -532,9 +532,11 @@ const styles = StyleSheet.create({
     color: C.ink,
   },
   primaryBtn: {
-    backgroundColor: C.accent,
+    backgroundColor: C.ink,
     borderRadius: 14,
     paddingVertical: 14,
+    paddingHorizontal: 24,
+    alignSelf: 'stretch',
     alignItems: 'center',
   },
   primaryBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
@@ -587,7 +589,7 @@ const styles = StyleSheet.create({
     color: C.ink,
   },
   sendBtn: {
-    backgroundColor: C.accent,
+    backgroundColor: C.ink,
     borderRadius: 20,
     paddingVertical: 11,
     paddingHorizontal: 18,

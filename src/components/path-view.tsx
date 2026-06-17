@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ensureTestSession } from '@/lib/auth';
 import {
   computePhaseStatuses,
+  deleteSpace,
   fetchSpacePath,
   PathUnit,
   SpacePath,
@@ -56,6 +57,17 @@ export function PathView({
   const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
   const [path, setPath] = useState<SpacePath | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const doDelete = async () => {
+    if (!path?.space || deleting) return;
+    setDeleting(true);
+    const r = await deleteSpace(path.space.id);
+    setDeleting(false);
+    setConfirmDelete(false);
+    if (r.ok) onClose(); // 关闭回首页(调用方会刷新列表,名额恢复)
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -80,9 +92,16 @@ export function PathView({
           <Text style={styles.topTitle} numberOfLines={1}>
             {path?.space?.name ?? '学习路径'}
           </Text>
-          <Pressable onPress={onClose} hitSlop={10}>
-            <Text style={styles.close}>关闭</Text>
-          </Pressable>
+          <View style={styles.topActions}>
+            {path?.space && (
+              <Pressable onPress={() => setConfirmDelete(true)} hitSlop={10}>
+                <Text style={styles.more}>⋯</Text>
+              </Pressable>
+            )}
+            <Pressable onPress={onClose} hitSlop={10}>
+              <Text style={styles.close}>关闭</Text>
+            </Pressable>
+          </View>
         </View>
 
         {loading ? (
@@ -159,6 +178,31 @@ export function PathView({
             })}
           </ScrollView>
         )}
+
+        {/* 删除空间二次确认（迭代 §7） */}
+        <Modal visible={confirmDelete} transparent animationType="fade">
+          <View style={styles.confirmBackdrop}>
+            <View style={styles.confirmCard}>
+              <Text style={styles.confirmTitle}>删除这个学习空间?</Text>
+              <Text style={styles.confirmText}>
+                此操作不可恢复——该空间的路径、单元、提问记录都会一并清除。
+              </Text>
+              <Pressable
+                style={[styles.deleteBtn, deleting && styles.btnDisabled]}
+                disabled={deleting}
+                onPress={doDelete}>
+                <Text style={styles.deleteBtnText}>
+                  {deleting ? '删除中…' : '删除空间'}
+                </Text>
+              </Pressable>
+              <Pressable
+                style={styles.cancelBtn}
+                onPress={() => setConfirmDelete(false)}>
+                <Text style={styles.cancelBtnText}>取消</Text>
+              </Pressable>
+            </View>
+          </View>
+        </Modal>
       </View>
     </Modal>
   );
@@ -177,7 +221,37 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   topTitle: { flex: 1, fontSize: 17, fontWeight: '700', color: C.ink },
+  topActions: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  more: { fontSize: 22, color: C.inkSoft, lineHeight: 22 },
   close: { fontSize: 14, color: C.inkSoft },
+  confirmBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 30,
+  },
+  confirmCard: {
+    backgroundColor: C.bg,
+    borderRadius: 18,
+    padding: 22,
+    gap: 10,
+    maxWidth: 380,
+    width: '100%',
+  },
+  confirmTitle: { fontSize: 18, fontWeight: '700', color: C.ink },
+  confirmText: { fontSize: 14, lineHeight: 21, color: C.inkSoft },
+  deleteBtn: {
+    backgroundColor: '#B23B3B',
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+    marginTop: 6,
+  },
+  btnDisabled: { opacity: 0.5 },
+  deleteBtnText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  cancelBtn: { paddingVertical: 12, alignItems: 'center' },
+  cancelBtnText: { color: C.inkSoft, fontSize: 15, fontWeight: '600' },
   center: {
     flex: 1,
     alignItems: 'center',

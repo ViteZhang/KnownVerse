@@ -35,6 +35,10 @@ yarn-error.*
 .env*.local
 !.env.example
 
+# Claude local config / backups
+.claude/settings.local.json
+.claude/learnpath_claude_backup/
+
 # typescript
 *.tsbuildinfo
 

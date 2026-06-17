@@ -185,7 +185,7 @@ const styles = StyleSheet.create({
   },
   secondaryText: { fontSize: 15, fontWeight: '600', color: C.ink },
   primaryBtn: {
-    backgroundColor: C.accent,
+    backgroundColor: C.ink,
     borderRadius: 14,
     paddingVertical: 14,
     alignItems: 'center',

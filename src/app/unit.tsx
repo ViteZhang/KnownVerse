@@ -901,7 +901,7 @@ const styles = StyleSheet.create({
   markDoneWrap: { marginTop: 28, alignItems: 'center' },
   markDoneBtn: {
     alignSelf: 'stretch',
-    backgroundColor: Reader.amberDeep,
+    backgroundColor: Reader.ink,
     borderRadius: 14,
     paddingVertical: 14,
     alignItems: 'center',
@@ -946,7 +946,7 @@ const styles = StyleSheet.create({
   },
   fbBtns: { alignSelf: 'stretch', gap: 10, marginTop: 14 },
   fbPrimary: {
-    backgroundColor: Reader.amberDeep,
+    backgroundColor: Reader.ink,
     borderRadius: 14,
     paddingVertical: 13,
     alignItems: 'center',
@@ -1318,7 +1318,7 @@ const styles = StyleSheet.create({
     color: Reader.inkBody,
   },
   sendBtn: {
-    backgroundColor: Reader.amberDeep,
+    backgroundColor: Reader.ink,
     borderRadius: 12,
     paddingVertical: 13,
     alignItems: 'center',
@@ -1451,7 +1451,7 @@ const styles = StyleSheet.create({
   },
   retryBtn: {
     marginTop: 4,
-    backgroundColor: Reader.amberDeep,
+    backgroundColor: Reader.ink,
     borderRadius: 12,
     paddingVertical: 11,
     paddingHorizontal: 22,
