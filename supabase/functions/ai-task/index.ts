@@ -21,8 +21,8 @@ const BASE_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
 // const BASE_URL = 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1';
 
 const MODELS = {
-  light: 'qwen-turbo', // 便宜档：访谈 / 问 AI / 生成路径
-  strong: 'qwen-plus', // 质量档：单元生成 / 理解摘要（本步用不到）
+  light: 'qwen3.7-plus', // 便宜档：访谈 / 问 AI / 用户记忆抽取
+  strong: 'qwen3.7-max', // 质量档：单元生成 / 理解摘要 / 生成路径
 } as const;
 
 type Tier = keyof typeof MODELS;
@@ -48,6 +48,9 @@ async function callLLM(opts: {
     model: MODELS[tier],
     messages,
     stream: false,
+    // Qwen 深度思考模型默认可能开启 thinking，关闭后可显著降低首包/总耗时。
+    // 注意：OpenAI SDK 的 extra_body 会被展开到请求体；fetch 直调需放顶层字段。
+    enable_thinking: false,
   };
   if (json) {
     body.response_format = { type: 'json_object' };
@@ -85,6 +88,8 @@ async function* streamLLM(opts: {
     model: MODELS[tier],
     messages,
     stream: true,
+    // 同 callLLM：fetch 直调 OpenAI-compatible API 时放顶层字段。
+    enable_thinking: false,
   };
   if (json) body.response_format = { type: 'json_object' };
 
@@ -252,7 +257,7 @@ function buildAskMessages(args: {
   question: string;
 }): ChatMessage[] {
   const sys: string[] = [
-    '你是「学径」学习工具里的答疑助手。用户正在学习,对正在读的某段内容有疑问。',
+    '你是「知识宇宙」学习工具里的答疑助手。用户正在学习,对正在读的某段内容有疑问。',
     '请基于用户的水平和正在学习的上下文,给出清晰、贴合其背景的解答。',
     '',
     '要求:',
@@ -296,6 +301,222 @@ async function sbRest(query: string): Promise<any[]> {
   } catch {
     return [];
   }
+}
+
+// ── 内容模板配置化(施工·第二优先一 §3) ────────────────────────────────
+// L2 类型层提示词正文存 prompt_templates 表(改模板不发版);函数运行时按
+// (learning_type, kind) 取 active 最高版本。读不到则回退到下方内置默认——
+// 这样即使迁移还没跑、或表/网络异常,四类生成依然可用(默认即 seed 同源)。
+type LearningType =
+  | 'knowledge_career'
+  | 'skill_practice'
+  | 'exam'
+  | 'reading_reflection';
+type TemplateKind = 'gen_path' | 'gen_unit';
+
+const DEFAULT_TEMPLATES: Record<string, string> = {
+  'knowledge_career:gen_path': [
+    '你在为「知识宇宙」生成一条「知识职业型」的专属学习路径——只排阶段和单元的标题,不写正文。',
+    '',
+    '路径结构原则:',
+    '- 按能力模型划分阶段:把职业目标拆成几项核心能力,每项能力对应一个阶段。',
+    '- 单元在「概念理解」和「应用实操」之间交替,避免连续纯理论。',
+    '- 每个阶段末设一个「综合应用单元」,用贴近真实工作的小项目串联本阶段所学。',
+    '- 充分利用学习者的职业背景,让单元尽量贴合其真实工作场景。',
+    '- 阶段数 / 单元数贴合其目标与可投入时间,不要套死;若有期限则按周推进。',
+  ].join('\n'),
+
+  'knowledge_career:gen_unit': [
+    '你在为「知识宇宙」学习工具生成一个"知识职业型"学习单元的内容。',
+    '学习者带着明确的职业目标来学,内容必须能落地到他的实际工作,不是泛泛科普。',
+    '',
+    '生成要求:',
+    '- 紧扣本单元主题,承接上一单元,服务于学习者的总目标',
+    '- 按学习者的水平和偏好来写;能用他已有的经验/职业背景类比就类比(以旧知带新知)',
+    '- 主体结构依次覆盖:① 概念与原理(是什么、为什么重要、在职业场景里解决什么问题)' +
+      '② 真实案例/应用场景(贴合其背景行业)③ 可直接用于工作的方法/框架/工具' +
+      '④ 一个可动手的实操作业(产出物贴近真实工作交付物,如写一段 PRD、做一次分析)',
+    '- 关键处用一个类比卡片(card)收束;每个正文段落(para)自成一个可被追问的单位',
+    '- 语言简洁、有阅读感,不堆砌;涉及快速变化的信息(工具/数据)提示用户核实,不编造',
+  ].join('\n'),
+
+  'skill_practice:gen_path': [
+    '你在为「知识宇宙」生成一个"技能练习型"学习目标的学习路径。这类学习的本质是',
+    '"练"而非"懂":路径要把一项技能拆成可逐级练成的阶梯,而不是一份知识大纲。',
+    '',
+    '本类型路径结构原则:',
+    '- 按技能阶梯递进:基础动作 → 单项技能 → 组合应用 → 完整作品/表现。',
+    '- 每个单元对应一个可独立练习的小技能,粒度小到"一次练习能完成"。',
+    '- 单元之间有明确依赖:后一项练习以前一项达标为前提,顺序不可随意打乱。',
+    '- 每个阶段末设一个"里程碑作品/动作"(如:能完整弹一首简单曲子),给阶段性成就感。',
+    '- 节奏以"练习量"计,不以"阅读量"计:为每个单元标注建议的练习次数/天数。',
+    '- 阶段数 3–6 个,每阶段单元 3–8 个;宁可阶梯密、单步小,不要大跨步。',
+    '',
+    '诚实与安全:',
+    '- 不臆造该技能领域不确定的事实(如具体曲目难度、器材参数),不确定就从简、以可练的动作为准。',
+    '- 涉及身体安全的技能(力量训练、高难度动作),路径中不安排可能致伤的激进跨级。',
+  ].join('\n'),
+
+  'skill_practice:gen_unit': [
+    '你在为「知识宇宙」生成一个"技能练习型"学习单元。学习者是来"练"的,内容服务于动作,',
+    '知识只是练习的脚手架——点到为止,不堆砌。',
+    '注意诚实边界:纯文本工具听不到你弹琴、看不到你健身,产品提供的是"练习的结构与指导",',
+    '反馈环由用户自己或外部完成,不要假装能评判用户的动作。',
+    '',
+    '主体内容结构(正文主体,置于通用导引与学习目标之后):',
+    '1. 动作 / 技能要点拆解',
+    '   - 把本单元技能拆成 2–4 个关键要点。每个要点配:正确做法 + 常见错误(供自检)。',
+    '   - 【颗粒度=中等】每个要点用 1–2 句"可自我观察的身体线索"描述:一种感觉、一个可对镜检查',
+    '     的外形、或一个可听辨的声音(如"手腕高度基本不变""穿指处不出现重音")。够用户练习时自我',
+    '     监控即可,不追求逐毫米的精细描述。重心放在"练什么、练到什么标准",而非穷尽描写感受。',
+    '2. 练习任务(本类型核心,用 card 块承载,card 首行点明「练习任务」)',
+    '   - 明确、可立即执行:练什么、练多少、练到什么标准算过关。分基础版 / 进阶版。',
+    '3. 自检清单(用 card 块承载,card 首行点明「自检清单」)',
+    '   - 练习后对照自查的要点,一律写成"是否做到 X"的可判断问句(如"节奏是否稳定?"),不要模糊描述。',
+    '',
+    '内容风格:',
+    '- 鼓励试错:明确"练不好是正常的,重复是唯一路径",语气是陪练而非考官。',
+    '- 不堆砌乐理 / 解剖学等背景,知识只在服务动作时出现。',
+    '- 诚实标注边界:涉及安全的动作提示"首次建议有人在场/对镜检查",不假装能远程纠错。',
+    '- 按学习者起点与偏好写;能用其已有经验类比就类比。每段自成一个可被追问的单位。',
+    '',
+    '单元末组件=练习任务卡 + 自检清单(即上面 2、3 项,放单元末尾)。过关由用户自评,达标后才标记单元完成。',
+    '',
+    '诚实性与安全约束:',
+    '- 对器材参数、曲目/动作难度、安全敏感操作没有高置信时,明确告知并建议核实权威来源或请教真人教练,',
+    '  绝不编造看似真实的具体内容。',
+    '- 力量训练 / 高难度动作必须含风险提示,不提供可能致伤的激进方案;饮食 / 减重不给极端方案。',
+  ].join('\n'),
+
+  'exam:gen_path': [
+    '你在为「知识宇宙」生成一个"应试型"学习目标的学习路径。以"考什么"组织,不以',
+    '"学科逻辑"组织;一切服务于在 deadline 前把分数拿到手。',
+    '',
+    '本类型路径结构原则:',
+    '- 按考纲模块划分阶段,而非按知识体系。',
+    '- 时间倒推:根据考试日期与每周可投入,把路径反向切成"基础夯实 → 专项突破 →',
+    '  真题冲刺 → 考前复盘"四段节奏。',
+    '- 单元粒度对应考点 / 题型,每单元聚焦一个可考的知识点或一类题。',
+    '- 高频考点单元优先、加重;低频考点单元标注"性价比低,时间紧可跳过"。',
+    '- 必须包含真题 / 模拟训练单元,且越接近 deadline 密度越高。',
+    '',
+    '特别要求:',
+    '- 若学习者画像里没有给出考试日期,在第一阶段开头提示"这是应试规划的关键缺失,建议补充考试时间";',
+    '  无法补充则按 3 个月默认节奏推进并明确这是默认假设。',
+    '',
+    '诚实性:',
+    '- 不虚构具体真题、不虚构分数线 / 录取线、不虚构最新考纲条目;此类信息一律提示用户',
+    '  以最新官方考纲 / 招生简章为准。',
+  ].join('\n'),
+
+  'exam:gen_unit': [
+    '你在为「知识宇宙」生成一个"应试型"学习单元。功利、直接、以分为纲:讲的每一点都要',
+    '回答"这怎么考、怎么拿分",不为"理解透彻"牺牲"应试效率"。',
+    '',
+    '主体内容结构(正文主体,置于通用导引与学习目标之后):',
+    '1. 考点定位 —— 这个考点在考试中的地位:占分比重、出现题型、高频 / 低频。',
+    '2. 知识讲解(服务解题,不展开学术)—— 只讲应试需要的深度,讲完即给"怎么考"。',
+    '3. 解题方法 / 答题模板 —— 这类题的标准解法、套路、得分点、踩分关键。',
+    '4. 易错点与陷阱(本类型核心,用 card 块承载,card 首行点明「易错点」)',
+    '   - 最常见的错误、命题人惯用的陷阱、易混淆概念辨析。',
+    '5. 例题精讲(用 card 块承载,card 首行点明「例题(模拟题)」)',
+    '   - 1–3 道代表性题目,完整展示解题过程与得分思路。',
+    '   - 【强制】若不确定是否为真题,一律标注为"模拟题",绝不冒充真题。',
+    '',
+    '内容风格:',
+    '- 明确区分"必须掌握 / 了解即可 / 可放弃",帮用户分配有限时间。',
+    '- 涉及最新考纲 / 真题时提示"以最新官方考纲为准",不编造具体年份的真题。',
+    '',
+    '单元末组件=针对性练习 + 易错自测(用 card 块承载,card 首行点明「针对性练习」):',
+    '- 配套练习题;不确定真题准确性时明确标注"模拟题"而非真题。用户自评对错并标记完成。',
+    '',
+    '诚实性约束(重要):',
+    '- 不虚构具体真题、不虚构分数线 / 录取线、不虚构最新考纲条目;此类信息一律提示核对官方来源。',
+    '  诚实标注"这是模拟题/请以官方为准",比给出可能错误的确定更有价值。',
+  ].join('\n'),
+
+  'reading_reflection:gen_path': [
+    '你在为「知识宇宙」生成一个"思辨阅读型"学习目标的学习路径。这类学习追求"想透"而非',
+    '"覆盖全部":路径是一条文本/思想脉络,宁可少而透,不可多而浅。',
+    '',
+    '本类型路径结构原则:',
+    '- 按文本脉络或思想脉络划分:可依经典原文篇章顺序,或依思想家核心命题展开。',
+    '- 单元粒度对应一个核心概念 / 一段经典文本 / 一个命题。',
+    '- 不追求"覆盖全部",而追求"打通关键"。',
+    '- 阶段可按"是什么 → 为什么 → 如何用于自身"递进,但保持开放,不把思辨硬塞进线性框架。',
+    '- 节奏宽松,鼓励反复咀嚼,不设紧迫感、不标倒计时。',
+    '- 阶段数 3–6 个;单元数按"关键命题"自然定,不为凑数注水。',
+    '',
+    '诚实性(关键):',
+    '- 涉及经典原文时,若对原文准确性没有高置信,不得编造原文,应提示用户参照权威版本。',
+    '- 每个单元给出标题与其对应的核心文本/命题。',
+  ].join('\n'),
+
+  'reading_reflection:gen_unit': [
+    '你在为「知识宇宙」生成一个"思辨阅读型"学习单元。目的不是让用户"记住",而是引导其',
+    '"想透"并"内化"。保留思辨空间,不给唯一标准答案。',
+    '',
+    '主体内容结构(正文主体,置于通用导引与学习目标之后):',
+    '1. 原文 / 核心文本(用 card 块承载,card 首行点明「原文」)',
+    '   - 引用本单元要解读的经典原文段落。准确性存疑时标注版本提示(如"请以权威版本核对原文用字"),绝不臆造原文。',
+    '2. 文意疏解 —— 字面意思 + 时代背景 + 关键概念解释(用 h2 小节 + para 正文)。',
+    '3. 义理阐发',
+    '   - 这段话 / 这个概念的深层含义、在整个思想体系中的位置。',
+    '   - 【详略=主流解读为主、争议点附带】以主流/通行解读为主线讲清,涉及重要分歧时用一两句',
+    '     附带点出"另有学者认为……",点到为止,不平铺罗列多家、不让分歧淹没主线。',
+    '   - 区分"学界共识 / 主流解读 / 争议观点",不把一家之言伪装成定论。',
+    '4. 联系当下与自身(本类型的灵魂)',
+    '   - 这个思想如何观照现代生活 / 个人处境,引导用户向内观照,从"知道"走向"内化"。',
+    '',
+    '内容风格:',
+    '- 不灌输标准答案;语气沉静、克制,与内容气质相符,避免鸡汤化、口号化、滥用感叹。',
+    '- 涉及宗教 / 哲学敏感内容,保持中立呈现,不引导特定信仰立场。',
+    '- 每段自成一个可被追问的单位——这类单元尤其鼓励用户就地"问 AI"深探。',
+    '',
+    '单元末组件=思考题(非测验,用 card 块承载,card 首行点明「思考题」):',
+    '- 2–3 个开放式思考题,无标准答案,引导深入而非检验记忆。',
+    '- 明确鼓励用户用"选句/长按问 AI"就思考题与 AI 探讨。',
+    '- 标记完成无需"答对",由用户自主判断"我想透了"即可。',
+    '',
+    '诚实性约束(重要):',
+    '- 对原文、出处、史实没有高置信时,明确标注不确定并建议核实权威版本/来源,绝不编造看似真实的',
+    '  引文或史料。一处编造的"原文"会被当作真知记住,诚实标注比错误的确定更有价值。',
+  ].join('\n'),
+};
+
+const VALID_TYPES: LearningType[] = [
+  'knowledge_career',
+  'skill_practice',
+  'exam',
+  'reading_reflection',
+];
+
+function normalizeType(t: string | null | undefined): LearningType {
+  return VALID_TYPES.includes(t as LearningType)
+    ? (t as LearningType)
+    : 'knowledge_career';
+}
+
+// 读空间的 learning_type(类型在确认页已由用户裁决);读不到默认职业型。
+async function fetchLearningType(spaceId: string): Promise<LearningType> {
+  if (!spaceId) return 'knowledge_career';
+  const rows = await sbRest(`spaces?select=learning_type&id=eq.${spaceId}&limit=1`);
+  return normalizeType(rows?.[0]?.learning_type);
+}
+
+// 按 (learning_type, kind) 取模板正文:DB active 最高版本优先,回退内置默认。
+async function fetchTemplateBody(
+  learningType: LearningType,
+  kind: TemplateKind,
+): Promise<string> {
+  const fallback =
+    DEFAULT_TEMPLATES[`${learningType}:${kind}`] ??
+    DEFAULT_TEMPLATES[`knowledge_career:${kind}`];
+  const rows = await sbRest(
+    `prompt_templates?select=body&learning_type=eq.${learningType}&kind=eq.${kind}&active=is.true&order=version.desc&limit=1`,
+  );
+  const body = rows?.[0]?.body;
+  return typeof body === 'string' && body.trim() ? body : fallback;
 }
 
 // ── 用户级记忆(迭代 §5):跨空间,记关于「这个人」的稳定属性 ──────────────
@@ -418,27 +639,18 @@ const EXTRACT_MEMORY_SYSTEM = [
 
 const ALLOWED_BLOCK_TYPES = ['guide', 'goals', 'h2', 'h3', 'para', 'card'];
 
-// 组装「知识职业型」单元生成提示词（施工 §3.1 + 模板规范 §5.3）。
+// 组装单元生成提示词（施工·第二优先一 §3）。
+// body=按 learning_type 选出的 L2 类型层正文(差异化系统指令);通用底座(记忆块、
+// 画像块、位置块、严格 JSON 输出格式)在此统一拼接,四类共用,不随类型变。
 function buildGenUnitMessages(args: {
+  body: string;
   memorySnippet: string;
   profileStatic: Record<string, any> | null;
   unitTitle: string;
   phaseTitle: string | null;
   prevUnitTitle: string | null;
 }): ChatMessage[] {
-  const sys: string[] = [
-    '你在为「学径」学习工具生成一个"知识职业型"学习单元的内容。',
-    '学习者带着明确的职业目标来学,内容必须能落地到他的实际工作,不是泛泛科普。',
-    '',
-    '生成要求:',
-    '- 紧扣本单元主题,承接上一单元,服务于学习者的总目标',
-    '- 按学习者的水平和偏好来写;能用他已有的经验/职业背景类比就类比(以旧知带新知)',
-    '- 主体结构依次覆盖:① 概念与原理(是什么、为什么重要、在职业场景里解决什么问题)' +
-      '② 真实案例/应用场景(贴合其背景行业)③ 可直接用于工作的方法/框架/工具' +
-      '④ 一个可动手的实操作业(产出物贴近真实工作交付物,如写一段 PRD、做一次分析)',
-    '- 关键处用一个类比卡片(card)收束;每个正文段落(para)自成一个可被追问的单位',
-    '- 语言简洁、有阅读感,不堆砌;涉及快速变化的信息(工具/数据)提示用户核实,不编造',
-  ];
+  const sys: string[] = [args.body];
 
   if (args.memorySnippet) sys.push('', '[关于用户(跨空间稳定属性)]', args.memorySnippet);
   const snippet = buildProfileSnippet(args.profileStatic);
@@ -451,6 +663,8 @@ function buildGenUnitMessages(args: {
   sys.push('', '[本单元在路径中的位置]', ...pos);
 
   // 严格约束输出 JSON 结构（JSON 模式 + 文字 schema；务必出现 "json" 一词）。
+  // 四类共用:外层骨架(导引→目标→主体→末组件)固定,类型差异由上面的 body 驱动,
+  // 差异化末组件(练习任务/自检/原文/思考题/易错点/例题)统一用 card 承载。
   sys.push(
     '',
     '[输出格式]',
@@ -459,7 +673,9 @@ function buildGenUnitMessages(args: {
     '1) 恰好一个 {"type":"guide","text":"2-3 句导引:这单元学什么、为什么重要、和上单元的关系"}',
     '2) 恰好一个 {"type":"goals","items":["学完能…①","学完能…②","学完能…③"]}（3-5 条）',
     '3) 之后若干小节,每节一个 {"type":"h2","text":"小节标题"} 后接一个或多个' +
-      ' {"type":"para","text":"正文段落"};关键处可插 {"type":"card","text":"类比/要点"}',
+      ' {"type":"para","text":"正文段落"};需要强调、或承载本类型末组件(练习任务、自检清单、' +
+      '原文、思考题、易错点、例题等)处用 {"type":"card","text":"…"};card 文本首行用一句话点明' +
+      '它是什么(如「练习任务」「自检清单」「原文」「思考题」「易错点」「例题(模拟题)」)。',
     'type 只能是 guide|goals|h2|para|card。除 goals 用 items(字符串数组)外,其余块用 text(字符串)。',
     '不要输出 JSON 以外的任何文字。',
   );
@@ -551,9 +767,15 @@ const SUMMARIZE_SYSTEM = [
   '- 推断性内容(学习类型/节奏/深度)放在 inferences,各自要站得住脚。',
   '- 访谈没覆盖的字段给 null 或空数组,不要编。',
   '- 取一个贴切的空间名 space_name(如“AI 产品经理转型”)。',
-  '- 本版 learning_type 固定为 "knowledge_career"。',
   '',
-  '只输出 JSON,符合以下结构:',
+  '- learning_type 必须按学习目标的性质四选一(放在 inferences),判据如下:',
+  '  · knowledge_career=职业/知识应用:学的东西最终要"会做事、落到工作"(如转行 AI 产品、学数据分析用于本职)。',
+  '  · skill_practice=身体性/操作性技能:学的东西要"练成动作"(如钢琴、吉他、健身、绘画、书法、做饭、舞蹈)。',
+  '  · exam=应试:有明确考试与期限,要"考场得分"(如高考、考研、考公、四六级、教资、各类资格证)。',
+  '  · reading_reflection=思辨阅读:学的是经典/思想,要"想透、内化",无操作产出无考试(如哲学、心学、宗教经典、思想史、文学经典)。',
+  '  拿不准时,看用户的最终诉求是"会做事 / 练成动作 / 考得分 / 想透理解",据此归类;默认 knowledge_career。',
+  '',
+  '只输出 JSON,符合以下结构(learning_type 取上面四个枚举值之一,下面只是示例):',
   '{',
   '  "space_name":"...",',
   '  "static":{',
@@ -567,20 +789,13 @@ const SUMMARIZE_SYSTEM = [
 ].join('\n');
 
 // 任务:生成路径(依据《模板规范》§5.2 知识职业型路径模板）。
+// body=按 learning_type 选出的 L2 路径层正文;通用底座(记忆块、画像块、输出格式)统一拼接。
 function buildGenPathMessages(
+  body: string,
   profileStatic: Record<string, any> | null,
   memorySnippet: string,
 ): ChatMessage[] {
-  const sys: string[] = [
-    '你在为「学径」生成一条「知识职业型」的专属学习路径——只排阶段和单元的标题,不写正文。',
-    '',
-    '路径结构原则:',
-    '- 按能力模型划分阶段:把职业目标拆成几项核心能力,每项能力对应一个阶段。',
-    '- 单元在「概念理解」和「应用实操」之间交替,避免连续纯理论。',
-    '- 每个阶段末设一个「综合应用单元」,用贴近真实工作的小项目串联本阶段所学。',
-    '- 充分利用学习者的职业背景,让单元尽量贴合其真实工作场景。',
-    '- 阶段数 / 单元数贴合其目标与可投入时间,不要套死;若有期限则按周推进。',
-  ];
+  const sys: string[] = [body];
 
   if (memorySnippet) sys.push('', '[关于用户(跨空间稳定属性)]', memorySnippet);
 
@@ -710,6 +925,10 @@ Deno.serve(async (req) => {
           const userMemory = await fetchUserMemoryBySpace(spaceId);
           const memorySnippet = buildMemorySnippet(userMemory);
 
+          // 按 learning_type 选 L2 单元模板(技能/应试/思辨/职业四选一)。
+          const learningType = await fetchLearningType(spaceId);
+          const templateBody = await fetchTemplateBody(learningType, 'gen_unit');
+
           let phaseTitle: string | null = null;
           let prevUnitTitle: string | null = null;
           if (unit.phase_id) {
@@ -727,6 +946,7 @@ Deno.serve(async (req) => {
 
           // 2) 组装提示词。
           const messages = buildGenUnitMessages({
+            body: templateBody,
             memorySnippet,
             profileStatic,
             unitTitle: unit.title ?? '(未命名单元)',
@@ -781,7 +1001,7 @@ Deno.serve(async (req) => {
 
           // 3) 解析校验块数组。
           const content = parseBlocks(raw);
-          return json({ content, usedProfile: Boolean(profileStatic) });
+          return json({ content, learningType, usedProfile: Boolean(profileStatic) });
         } catch (genErr) {
           console.error('[gen_unit] 失败:', genErr);
           return json(
@@ -865,13 +1085,17 @@ Deno.serve(async (req) => {
           const profileStatic = await fetchProfileStatic(spaceId);
           const userMemory = await fetchUserMemoryBySpace(spaceId);
           const memorySnippet = buildMemorySnippet(userMemory);
-          const messages = buildGenPathMessages(profileStatic, memorySnippet);
-          const raw = await callLLM({ tier: 'light', json: true, messages });
+          // 按 learning_type 选 L2 路径模板。
+          const learningType = await fetchLearningType(spaceId);
+          const templateBody = await fetchTemplateBody(learningType, 'gen_path');
+          const messages = buildGenPathMessages(templateBody, profileStatic, memorySnippet);
+          const raw = await callLLM({ tier: 'strong', json: true, messages });
           const obj = parseJSONObject(raw);
           const phases = Array.isArray(obj?.phases) ? obj.phases : [];
           if (phases.length === 0) throw new Error('phases 为空');
           return json({
             phases,
+            learningType,
             usedProfile: Boolean(profileStatic),
             usedMemory: Boolean(memorySnippet),
           });

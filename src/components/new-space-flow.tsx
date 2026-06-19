@@ -37,6 +37,14 @@ const C = {
   accent: '#B0701A',
 } as const;
 
+// 学习类型 → 友好中文(确认页展示用;值与 spaces.learning_type 一致)。
+const TYPE_LABEL: Record<string, string> = {
+  knowledge_career: '知识职业型',
+  skill_practice: '技能练习型',
+  exam: '应试型',
+  reading_reflection: '思辨阅读型',
+};
+
 type Step =
   | 'input'
   | 'interview'
@@ -394,7 +402,10 @@ export function NewSpaceFlow({
 
             <View style={styles.inferBox}>
               <Text style={styles.inferTitle}>我的推断 · 请纠正我</Text>
-              <InferRow label="学习类型" value={inferLearningType} />
+              <InferRow
+                label="学习类型"
+                value={TYPE_LABEL[inferLearningType] ?? inferLearningType}
+              />
               <InferRow label="建议节奏" value={inferPace} />
               <InferRow label="深度基调" value={inferDepth} />
             </View>
