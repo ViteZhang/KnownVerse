@@ -66,7 +66,12 @@ export function PathView({
     const r = await deleteSpace(path.space.id);
     setDeleting(false);
     setConfirmDelete(false);
-    if (r.ok) onClose(); // 关闭回首页(调用方会刷新列表,名额恢复)
+    if (r.ok) {
+      // 先让二次确认 Modal 完整关闭，再关闭路径页。
+      // iOS 上嵌套 Modal 同一帧连续关闭偶发黑屏。
+      setPath(null);
+      setTimeout(onClose, 120); // 关闭回首页(调用方会刷新列表,名额恢复)
+    }
   };
 
   const load = useCallback(async () => {
@@ -78,7 +83,7 @@ export function PathView({
   }, [spaceId]);
 
   useEffect(() => {
-    if (visible) load();
+    if (visible) void Promise.resolve().then(load);
   }, [visible, load]);
 
   const openUnit = (u: PathUnit) => {

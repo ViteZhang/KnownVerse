@@ -1,8 +1,10 @@
 import { router } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -430,10 +432,10 @@ export default function UnitScreen() {
   }, [runGeneration, currentUnitId]);
 
   useEffect(() => {
-    load();
+    void Promise.resolve().then(load);
   }, [load]);
 
-  const blocks = unit?.content ?? [];
+  const blocks = useMemo(() => unit?.content ?? [], [unit?.content]);
 
   const selectedBlock =
     selectedIndex != null ? blocks[selectedIndex] : undefined;
@@ -641,8 +643,7 @@ export default function UnitScreen() {
               通常是因为这条单元所属的 space 不归当前测试用户所有。
             </Text>
             <Text style={styles.emptyHint}>
-              在 SQL Editor 把种子 space 的 user_id 改成该测试用户的 UID
-              (update spaces set user_id='&lt;测试用户UID&gt;'),或检查 SEED_UNIT_ID 是否填对。
+              {"在 SQL Editor 把种子 space 的 user_id 改成该测试用户的 UID\n(update spaces set user_id='<测试用户UID>'),或检查 SEED_UNIT_ID 是否填对。"}
             </Text>
           </View>
         )}
@@ -773,7 +774,11 @@ export default function UnitScreen() {
         animationType="slide"
         onRequestClose={closePanel}>
         <Pressable style={styles.backdrop} onPress={closePanel} />
-        <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          keyboardVerticalOffset={insets.top}
+          style={styles.sheetKeyboardWrap}>
+          <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
           <View style={styles.sheetHandle} />
 
           <View style={styles.sheetHeader}>
@@ -855,7 +860,8 @@ export default function UnitScreen() {
               </Pressable>
             </>
           )}
-        </View>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* 提问记录页（施工 §4）：全屏覆盖，列表倒序，可展开看完整问答 */}
@@ -1295,6 +1301,9 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.35)',
   },
+  sheetKeyboardWrap: {
+    justifyContent: 'flex-end',
+  },
   sheet: {
     backgroundColor: Reader.paper,
     borderTopLeftRadius: 20,
@@ -1304,6 +1313,7 @@ const styles = StyleSheet.create({
     maxWidth: 760,
     width: '100%',
     alignSelf: 'center',
+    maxHeight: '88%',
   },
   sheetHandle: {
     alignSelf: 'center',
@@ -1358,6 +1368,7 @@ const styles = StyleSheet.create({
   chipText: { fontFamily: sans, fontSize: 13, color: Reader.inkBody },
   input: {
     minHeight: 70,
+    maxHeight: 130,
     borderWidth: 1,
     borderColor: Reader.line,
     borderRadius: 12,
@@ -1383,7 +1394,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   answerScroll: {
-    maxHeight: 340,
+    maxHeight: 300,
     marginTop: 2,
   },
   answerInner: {

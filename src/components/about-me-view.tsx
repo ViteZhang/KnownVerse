@@ -54,13 +54,19 @@ export function AboutMeView({
 
   useEffect(() => {
     if (!visible) return;
-    setLoading(true);
-    setDirty(false);
-    fetchUserMemory().then((r) => {
+    let active = true;
+    void Promise.resolve().then(async () => {
+      setLoading(true);
+      setDirty(false);
+      const r = await fetchUserMemory();
+      if (!active) return;
       setBase(r.memory);
       setEntries(memoryToEntries(r.memory));
       setLoading(false);
     });
+    return () => {
+      active = false;
+    };
   }, [visible]);
 
   const grouped = useMemo(() => {

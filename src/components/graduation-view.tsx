@@ -53,7 +53,7 @@ export function GraduationView({
   }, [spaceId]);
 
   useEffect(() => {
-    if (visible) load();
+    if (visible) void Promise.resolve().then(load);
   }, [visible, load]);
 
   return (

@@ -11,7 +11,6 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { GraduationView } from '@/components/graduation-view';
 import { NewSpaceFlow } from '@/components/new-space-flow';
 import { PathView } from '@/components/path-view';
 import { ProfileView } from '@/components/profile-view';
@@ -49,8 +48,6 @@ export default function HomeScreen() {
   const [pathOpen, setPathOpen] = useState(false);
   const [pathSpaceId, setPathSpaceId] = useState<string | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [gradOpen, setGradOpen] = useState(false);
-  const [gradSpaceId, setGradSpaceId] = useState<string | null>(null);
   const [limitOpen, setLimitOpen] = useState(false);
 
   // 新建空间前先查上限(客户端体验;服务端触发器是真拦截)。
@@ -75,14 +72,10 @@ export default function HomeScreen() {
   );
 
   const openSpace = (s: SpaceCard) => {
-    if (s.finished) {
-      // 已学完 → 结业页
-      setGradSpaceId(s.id);
-      setGradOpen(true);
-    } else {
-      setPathSpaceId(s.id);
-      setPathOpen(true);
-    }
+    // 首页点击任意空间都进入路径页。
+    // 已完成空间后续从首页回来，应直接进入路径页复习已固化的单元内容。
+    setPathSpaceId(s.id);
+    setPathOpen(true);
   };
 
   const openUnitFromPath = (unitId: string) => {
@@ -198,20 +191,6 @@ export default function HomeScreen() {
         onOpenUnit={openUnitFromPath}
       />
       <ProfileView visible={profileOpen} onClose={() => setProfileOpen(false)} />
-      <GraduationView
-        visible={gradOpen}
-        spaceId={gradSpaceId}
-        onClose={() => {
-          setGradOpen(false);
-          reload();
-        }}
-        onNewSpace={tryNewSpace}
-        onReview={() => {
-          // 结业页"回到空间复习" → 进入该空间路径页(已完成单元可重读)
-          setPathSpaceId(gradSpaceId);
-          setPathOpen(true);
-        }}
-      />
       {/* 空间上限提示（§7.5） */}
       <Modal visible={limitOpen} transparent animationType="fade">
         <View style={styles.limitBackdrop}>
