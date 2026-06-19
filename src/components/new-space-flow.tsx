@@ -44,6 +44,13 @@ const TYPE_LABEL: Record<string, string> = {
   exam: '应试型',
   reading_reflection: '思辨阅读型',
 };
+// 确认页类型 picker 的固定顺序(AI 推断错时用户可改选)。
+const TYPE_ORDER = [
+  'knowledge_career',
+  'skill_practice',
+  'exam',
+  'reading_reflection',
+] as const;
 
 type Step =
   | 'input'
@@ -144,7 +151,13 @@ export function NewSpaceFlow({
       setTimeText(u.static?.time?.summary ?? '');
       setStyleText((u.static?.preferences?.style ?? []).join('、'));
       setAvoidText((u.static?.preferences?.avoid ?? []).join('、'));
-      setInferLearningType(u.inferences?.learning_type ?? '');
+      // 推断值若不在四类内(模型异常/为空),兜底高亮职业型,保证 picker 总有选中项。
+      const inferred = u.inferences?.learning_type ?? '';
+      setInferLearningType(
+        (TYPE_ORDER as readonly string[]).includes(inferred)
+          ? inferred
+          : 'knowledge_career',
+      );
       setInferPace(u.inferences?.pace ?? '');
       setInferDepth(u.inferences?.depth_level ?? '');
       setStep('confirm');
@@ -402,10 +415,26 @@ export function NewSpaceFlow({
 
             <View style={styles.inferBox}>
               <Text style={styles.inferTitle}>我的推断 · 请纠正我</Text>
-              <InferRow
-                label="学习类型"
-                value={TYPE_LABEL[inferLearningType] ?? inferLearningType}
-              />
+              {/* 学习类型可改:推断错会用错模板,点一下就能纠正。 */}
+              <View style={styles.typeRow}>
+                <Text style={styles.inferLabel}>学习类型</Text>
+                <View style={styles.typeChips}>
+                  {TYPE_ORDER.map((t) => {
+                    const on = inferLearningType === t;
+                    return (
+                      <Pressable
+                        key={t}
+                        onPress={() => setInferLearningType(t)}
+                        style={[styles.typeChip, on && styles.typeChipOn]}>
+                        <Text
+                          style={[styles.typeChipText, on && styles.typeChipTextOn]}>
+                          {TYPE_LABEL[t]}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
               <InferRow label="建议节奏" value={inferPace} />
               <InferRow label="深度基调" value={inferDepth} />
             </View>
@@ -651,6 +680,21 @@ const styles = StyleSheet.create({
   inferRow: { flexDirection: 'row', gap: 10 },
   inferLabel: { width: 64, fontSize: 13, color: C.inkFaint },
   inferValue: { flex: 1, fontSize: 14, color: C.ink, lineHeight: 20 },
+
+  // 学习类型 picker
+  typeRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
+  typeChips: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  typeChip: {
+    borderWidth: 1,
+    borderColor: C.line,
+    backgroundColor: C.card,
+    borderRadius: 999,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+  },
+  typeChipOn: { borderColor: C.accent, backgroundColor: C.accent },
+  typeChipText: { fontSize: 13, color: C.inkSoft, fontWeight: '600' },
+  typeChipTextOn: { color: '#fff' },
 
   // 完成页
   donePage: {
