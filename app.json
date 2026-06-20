@@ -8,7 +8,7 @@
     "scheme": "learnpath",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon",
+      "icon": "./assets/images/icon.png",
       "bundleIdentifier": "com.dreamerlab.learnpath.app"
     },
     "android": {
@@ -30,10 +30,14 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
+          "backgroundColor": "#03051E",
+          "image": "./assets/images/splash-icon.png",
+          "resizeMode": "cover",
+          "enableFullScreenImage_legacy": true,
           "android": {
-            "image": "./assets/images/splash-icon.png",
-            "imageWidth": 76
+            "backgroundColor": "#03051E",
+            "image": "./assets/images/splash-logo.png",
+            "imageWidth": 180
           }
         }
       ]
