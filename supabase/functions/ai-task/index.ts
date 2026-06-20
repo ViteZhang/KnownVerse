@@ -248,10 +248,66 @@ function buildProfileSnippet(s: Record<string, any> | null): string {
   return lines.join('\n');
 }
 
+// 读 dynamic(读取弧;归纳任务写、生成任务读)。
+async function fetchProfileDynamic(
+  spaceId: string,
+): Promise<Record<string, any> | null> {
+  if (!spaceId) return null;
+  const rows = await sbRest(
+    `space_profiles?select=dynamic&space_id=eq.${spaceId}&limit=1`,
+  );
+  const d = rows?.[0]?.dynamic;
+  return d && typeof d === 'object' ? d : null;
+}
+
+// 把 dynamic 转写成「学习者动态画像」片段(规范 §6.2 稳定模板,纯代码、不调 AI)。
+// 字段为空时整行省略,绝不输出 "null"。这是「越学越懂你」在生成端的兑现点。
+function buildDynamicSnippet(d: Record<string, any> | null): string {
+  if (!d || typeof d !== 'object') return '';
+  const lines: string[] = [];
+
+  const mastered = Array.isArray(d.mastered_concepts)
+    ? d.mastered_concepts.map((c: any) => c?.concept).filter(Boolean)
+    : [];
+  if (mastered.length) {
+    lines.push(`已掌握(可直接引用,无需重新解释):${mastered.join('、')}`);
+  }
+
+  const weak = Array.isArray(d.weak_points)
+    ? d.weak_points
+        .filter((w: any) => w?.status === 'open' || w?.status === 'improving')
+        .map((w: any) => w?.topic)
+        .filter(Boolean)
+    : [];
+  if (weak.length) {
+    lines.push(`需重点关照(讲到相关处放慢、多举例):${weak.join('、')}`);
+  }
+
+  const depth = d?.interaction_signals?.preferred_depth_observed;
+  if (depth && depth !== 'null') {
+    lines.push(`深度校准:实际观察到该用户倾向 ${depth}`);
+  }
+
+  return lines.join('\n');
+}
+
+// 取与答疑相关的薄弱点(ask 注入用;V1 注入全部 open/improving topic,够用)。
+function buildWeakPointsSnippet(d: Record<string, any> | null): string {
+  if (!d || typeof d !== 'object') return '';
+  const weak = Array.isArray(d.weak_points)
+    ? d.weak_points
+        .filter((w: any) => w?.status === 'open' || w?.status === 'improving')
+        .map((w: any) => w?.topic)
+        .filter(Boolean)
+    : [];
+  return weak.length ? weak.join('、') : '';
+}
+
 // 组装提示词（施工 §3.1）。
 function buildAskMessages(args: {
   memorySnippet: string;
   profileSnippet: string;
+  weakPoints: string;
   sectionContext: string;
   selectedText: string;
   question: string;
@@ -272,6 +328,13 @@ function buildAskMessages(args: {
   }
   if (args.profileSnippet) {
     sys.push('', '[学习者画像(本目标)]', args.profileSnippet);
+  }
+  if (args.weakPoints) {
+    sys.push(
+      '',
+      '[该用户的薄弱处(答疑时一并照顾,讲到相关处放慢、多举例)]',
+      args.weakPoints,
+    );
   }
 
   const ctx: string[] = [];
@@ -691,6 +754,7 @@ function buildGenUnitMessages(args: {
   body: string;
   memorySnippet: string;
   profileStatic: Record<string, any> | null;
+  profileDynamic: Record<string, any> | null;
   unitTitle: string;
   phaseTitle: string | null;
   prevUnitTitle: string | null;
@@ -700,6 +764,11 @@ function buildGenUnitMessages(args: {
   if (args.memorySnippet) sys.push('', '[关于用户(跨空间稳定属性)]', args.memorySnippet);
   const snippet = buildProfileSnippet(args.profileStatic);
   if (snippet) sys.push('', '[学习者画像(本目标)]', snippet);
+
+  // 动态画像(读取弧):把归纳出的「已掌握 / 薄弱点 / 实际深度」注入,
+  // 让本单元真正体现「越学越懂你」——第三阶段的内容知道你第一阶段卡在哪。
+  const dyn = buildDynamicSnippet(args.profileDynamic);
+  if (dyn) sys.push('', '[学习者动态画像(从学习行为归纳,务必据此调整讲法)]', dyn);
 
   const pos: string[] = [];
   if (args.phaseTitle) pos.push(`所属阶段:${args.phaseTitle}`);
@@ -1167,12 +1236,15 @@ Deno.serve(async (req) => {
         // 注入用户记忆(关于人)+ 学习者画像(关于本目标)。
         const profileStatic = await fetchProfileStatic(spaceId);
         const profileSnippet = buildProfileSnippet(profileStatic);
+        const profileDynamic = await fetchProfileDynamic(spaceId);
+        const weakPoints = buildWeakPointsSnippet(profileDynamic);
         const userMemory = await fetchUserMemoryBySpace(spaceId);
         const memorySnippet = buildMemorySnippet(userMemory);
 
         const messages = buildAskMessages({
           memorySnippet,
           profileSnippet,
+          weakPoints,
           sectionContext,
           selectedText,
           question,
@@ -1185,6 +1257,7 @@ Deno.serve(async (req) => {
             answer,
             usedProfile: Boolean(profileSnippet),
             usedMemory: Boolean(memorySnippet),
+            usedDynamic: Boolean(weakPoints),
           });
         } catch (llmErr) {
           // 友好文案给前端;真实报错只进函数日志(supabase functions logs)。
@@ -1210,6 +1283,7 @@ Deno.serve(async (req) => {
           if (!unit) return json({ error: '未找到该单元' }, 404);
 
           const profileStatic = await fetchProfileStatic(spaceId);
+          const profileDynamic = await fetchProfileDynamic(spaceId);
           const userMemory = await fetchUserMemoryBySpace(spaceId);
           const memorySnippet = buildMemorySnippet(userMemory);
 
@@ -1237,6 +1311,7 @@ Deno.serve(async (req) => {
             body: templateBody,
             memorySnippet,
             profileStatic,
+            profileDynamic,
             unitTitle: unit.title ?? '(未命名单元)',
             phaseTitle,
             prevUnitTitle,
@@ -1289,7 +1364,12 @@ Deno.serve(async (req) => {
 
           // 3) 解析校验块数组。
           const content = parseBlocks(raw);
-          return json({ content, learningType, usedProfile: Boolean(profileStatic) });
+          return json({
+            content,
+            learningType,
+            usedProfile: Boolean(profileStatic),
+            usedDynamic: Boolean(buildDynamicSnippet(profileDynamic)),
+          });
         } catch (genErr) {
           console.error('[gen_unit] 失败:', genErr);
           return json(
