@@ -13,7 +13,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import * as Clipboard from 'expo-clipboard';
 
+import { AboutAppView } from '@/components/about-app-view';
 import { AboutMeView } from '@/components/about-me-view';
+import { GeneralSettingsView } from '@/components/general-settings-view';
+import { HelpFeedbackView } from '@/components/help-feedback-view';
 import { signOut } from '@/lib/auth';
 import { fetchMyInvites, InviteCode } from '@/lib/invites';
 import { supabase } from '@/lib/supabase';
@@ -45,6 +48,9 @@ export function ProfileView({
   const [remaining, setRemaining] = useState(0);
   const [copied, setCopied] = useState<string | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [generalSettingsOpen, setGeneralSettingsOpen] = useState(false);
+  const [aboutAppOpen, setAboutAppOpen] = useState(false);
+  const [helpFeedbackOpen, setHelpFeedbackOpen] = useState(false);
 
   useEffect(() => {
     if (!visible) return;
@@ -105,14 +111,22 @@ export function ProfileView({
               </View>
               <Text style={styles.chevron}>›</Text>
             </Pressable>
-            {SETTINGS.map((label) => (
-              <View
-                key={label}
-                style={[styles.settingRow, styles.settingDivider]}>
-                <Text style={styles.settingLabel}>{label}</Text>
-                <Text style={styles.chevron}>›</Text>
-              </View>
-            ))}
+            {SETTINGS.map((label) => {
+              const open = () => {
+                if (label === '通用设置') setGeneralSettingsOpen(true);
+                else if (label === '关于知识宇宙') setAboutAppOpen(true);
+                else if (label === '帮助与反馈') setHelpFeedbackOpen(true);
+              };
+              return (
+                <Pressable
+                  key={label}
+                  style={[styles.settingRow, styles.settingDivider]}
+                  onPress={open}>
+                  <Text style={styles.settingLabel}>{label}</Text>
+                  <Text style={styles.chevron}>›</Text>
+                </Pressable>
+              );
+            })}
           </View>
 
           {/* 邀请好友（§7.4） */}
@@ -157,6 +171,15 @@ export function ProfileView({
         </ScrollView>
 
         <AboutMeView visible={aboutOpen} onClose={() => setAboutOpen(false)} />
+        <GeneralSettingsView
+          visible={generalSettingsOpen}
+          onClose={() => setGeneralSettingsOpen(false)}
+        />
+        <AboutAppView visible={aboutAppOpen} onClose={() => setAboutAppOpen(false)} />
+        <HelpFeedbackView
+          visible={helpFeedbackOpen}
+          onClose={() => setHelpFeedbackOpen(false)}
+        />
       </View>
     </Modal>
   );
