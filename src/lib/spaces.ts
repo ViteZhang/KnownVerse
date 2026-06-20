@@ -1,5 +1,7 @@
 // 落库:建空间 + 写档案 + 写路径（Step 3 §2.4 / §3）。
 import { supabase } from '@/lib/supabase';
+import { logLearningEvent } from '@/lib/events';
+import { triggerProfileSummarize } from '@/lib/profile';
 
 export type PathPhase = {
   idx: number;
@@ -266,6 +268,7 @@ export async function fetchGraduationStats(
 export async function markUnitDone(
   unitId: string,
   spaceId: string,
+  meta?: { phaseId?: string | null; title?: string | null },
 ): Promise<{ ok: boolean; error: string | null }> {
   const up = await supabase
     .from('units')
@@ -273,19 +276,17 @@ export async function markUnitDone(
     .eq('id', unitId);
   if (up.error) return { ok: false, error: up.error.message };
 
-  // 底账(尽力而为)。
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-  if (session?.user) {
-    const ev = await supabase.from('learning_events').insert({
-      user_id: session.user.id,
-      space_id: spaceId,
-      type: 'unit_completed',
-      payload: { unitId },
-    });
-    if (ev.error) console.warn('[learning_events] unit_completed:', ev.error.message);
-  }
+  // 底账(尽力而为,§2.1)。payload 记 { unitId, phaseId, title }。
+  await logLearningEvent('unit_completed', spaceId, {
+    unitId,
+    phaseId: meta?.phaseId ?? null,
+    title: meta?.title ?? null,
+  });
+
+  // 单元完成 → 触发档案归纳(合并消费本单元期间的未处理事件,§2.3)。
+  // fire-and-forget:不阻塞「标记学完」的交互。
+  void triggerProfileSummarize(spaceId);
+
   return { ok: true, error: null };
 }
 

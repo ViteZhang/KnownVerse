@@ -2,6 +2,7 @@
 // questions 表：user_id(=auth.uid) / space_id / unit_id / selected_text / question / answer。
 // RLS：user_id = auth.uid()，所以插入时必须带上当前用户 id（WITH CHECK）。
 import { supabase } from '@/lib/supabase';
+import { logLearningEvent, summarizeForLedger } from '@/lib/events';
 
 export type SaveQuestionInput = {
   spaceId: string;
@@ -37,18 +38,30 @@ export async function saveQuestion(input: SaveQuestionInput): Promise<SaveResult
     answer: input.answer,
   };
 
-  const attempt = () => supabase.from('questions').insert(row);
+  const attempt = () =>
+    supabase.from('questions').insert(row).select('id').single();
 
-  let { error } = await attempt();
+  let { data, error } = await attempt();
   if (error) {
     // 静默重试一次
-    ({ error } = await attempt());
+    ({ data, error } = await attempt());
   }
 
   if (error) {
     console.warn('[questions] 写入失败（已重试一次）:', error.message);
     return { ok: false, error: error.message };
   }
+
+  // 提问底账(尽力而为,§2.1)。payload 记 questionId + 语义线索,answer 存摘要。
+  // 提问本身不触发归纳(只写底账+计数),归纳在「单元完成」时合并消费(§2.3)。
+  void logLearningEvent('question_asked', input.spaceId, {
+    unitId: input.unitId,
+    questionId: data?.id ?? null,
+    selected_text: summarizeForLedger(input.selectedText, 200),
+    question: input.question,
+    answer: summarizeForLedger(input.answer),
+  });
+
   return { ok: true, error: null };
 }
 

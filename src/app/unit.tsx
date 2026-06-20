@@ -542,7 +542,10 @@ export default function UnitScreen() {
   const onMarkDone = async () => {
     if (!unit || completing) return;
     setCompleting(true);
-    await markUnitDone(unit.id, unit.space_id);
+    await markUnitDone(unit.id, unit.space_id, {
+      phaseId: unit.phase_id,
+      title: unit.title,
+    });
     setUnit((prev) => (prev ? { ...prev, status: 'done' } : prev));
 
     const path = await fetchSpacePath(unit.space_id);
