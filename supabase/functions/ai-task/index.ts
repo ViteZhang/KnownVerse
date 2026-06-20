@@ -303,6 +303,51 @@ async function sbRest(query: string): Promise<any[]> {
   }
 }
 
+// service-role 写入(PATCH)。归纳任务唯一写 dynamic 的通道(规范 §8)。
+async function sbPatch(query: string, body: unknown): Promise<boolean> {
+  const url = Deno.env.get('SUPABASE_URL');
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!url || !key) return false;
+  try {
+    const resp = await fetch(`${url}/rest/v1/${query}`, {
+      method: 'PATCH',
+      headers: {
+        apikey: key,
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/json',
+        Prefer: 'return=minimal',
+      },
+      body: JSON.stringify(body),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+// service-role 精确计数(用 Content-Range,避免把整张表拉回来)。
+async function sbCount(query: string): Promise<number> {
+  const url = Deno.env.get('SUPABASE_URL');
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!url || !key) return 0;
+  try {
+    const sep = query.includes('?') ? '&' : '?';
+    const resp = await fetch(`${url}/rest/v1/${query}${sep}limit=1`, {
+      headers: {
+        apikey: key,
+        Authorization: `Bearer ${key}`,
+        Prefer: 'count=exact',
+        Range: '0-0',
+      },
+    });
+    const cr = resp.headers.get('content-range') ?? '';
+    const total = cr.split('/')[1];
+    return total ? Number(total) || 0 : 0;
+  } catch {
+    return 0;
+  }
+}
+
 // ── 内容模板配置化(施工·第二优先一 §3) ────────────────────────────────
 // L2 类型层提示词正文存 prompt_templates 表(改模板不发版);函数运行时按
 // (learning_type, kind) 取 active 最高版本。读不到则回退到下方内置默认——
@@ -840,6 +885,249 @@ function parseJSONObject(raw: string): any {
   }
 }
 
+// ╔══════════════════════════════════════════════════════════════════╗
+// ║  档案归纳(summarize_profile)— 写入弧的语义层(施工·第二优先二)  ║
+// ╚══════════════════════════════════════════════════════════════════╝
+//
+// 分工铁律(规范 §5.1):
+//   · 计数 / 进度 / 节奏 → 纯代码确定性重算(computeEngineeringCounts),不调 AI。
+//   · 概念 / 薄弱点 / 提问模式 → 才交给 AI 归纳(SUMMARIZE_PROFILE_SYSTEM)。
+// 两者在服务端合并为对 dynamic 的「唯一一次写入」,天然无竞态(规范 §8)。
+
+const SUMMARIZE_PROFILE_SYSTEM = [
+  '你在维护学习者档案的动态层。根据最新学习事件,对动态层做增量更新,',
+  '只输出需要变更的部分,不重写未变字段。',
+  '',
+  '规则:',
+  '1. 仅基于事件中的明确证据更新,不臆测;无可更新则返回 {}。',
+  '2. mastered_concepts 与 weak_points 遵循互斥联动(规范 §4.3):',
+  '   weak_point.status=resolved 可生成 mastered_concept(confidence=medium);',
+  '   mastered_concept 后续暴露困惑则降置信或转 weak_point。',
+  '   同一概念不要同时高置信出现在两个列表。',
+  '3. weak_point 必须附 evidence(人类可读证据摘要,如「在X单元就该概念反复提问3次仍要求举例」),',
+  '   并尽量带 evidence_refs(提问的 questionId)。',
+  '4. 不更新任何计数类 / 进度类字段(total_*、avg_*、progress、pace 由系统维护)。',
+  '5. recurring_question_patterns 仅在出现 ≥2 次的模式时才记录。',
+  '6. 思辨型(reading_reflection)场景下,weak_point 更多表示「想探讨得更深的方向」而非「没掌握」。',
+  '',
+  '只输出 JSON(Merge Patch 风格增量),结构:',
+  '{',
+  '  "mastered_concepts": { "add": [{"concept","source_unit_id","confidence"}], "update": [{"concept","confidence"}] },',
+  '  "weak_points": { "add": [{"topic","evidence":["..."],"evidence_refs":["..."],"status":"open|improving|resolved","severity":"low|medium|high"}], "update": [{"topic","status","severity"}] },',
+  '  "interaction_signals": { "preferred_depth_observed": "shallower|as_planned|deeper|null", "recurring_question_patterns": ["..."] }',
+  '}',
+  '无更新则输出 {}。',
+].join('\n');
+
+// 纯代码重算计数/进度/节奏(不调 AI)。从源表确定性计算,故可重复执行幂等。
+async function computeEngineeringCounts(spaceId: string): Promise<{
+  pace: Record<string, unknown>;
+  interaction: Record<string, unknown>;
+  progress_snapshot: Record<string, unknown>;
+}> {
+  // 单元 + 阶段:算总数/完成数/当前位置。
+  const units = await sbRest(
+    `units?select=id,status,phase_id,idx&space_id=eq.${spaceId}&order=idx.asc`,
+  );
+  const phases = await sbRest(
+    `phases?select=id,idx&space_id=eq.${spaceId}`,
+  );
+  const phaseIdx = new Map<string, number>(
+    phases.map((p: any) => [p.id, p.idx]),
+  );
+  const total = units.length;
+  const completed = units.filter((u: any) => u.status === 'done').length;
+  const current = units.find((u: any) => u.status !== 'done') ?? null;
+
+  // 提问总数(从 questions 表确定性计数)。
+  const totalQuestions = await sbCount(`questions?space_id=eq.${spaceId}`);
+
+  // 节奏:由首个 unit_completed 事件至今滚动估算(工程侧,非 AI)。
+  const firstDone = await sbRest(
+    `learning_events?select=created_at&space_id=eq.${spaceId}&type=eq.unit_completed&order=created_at.asc&limit=1`,
+  );
+  let actualPerWeek: number | null = null;
+  if (completed > 0 && firstDone[0]?.created_at) {
+    const firstMs = new Date(firstDone[0].created_at).getTime();
+    const weeks = Math.max((Date.now() - firstMs) / (7 * 86400_000), 1);
+    actualPerWeek = Math.round((completed / weeks) * 10) / 10;
+  }
+
+  return {
+    pace: {
+      actual_units_per_week: actualPerWeek,
+      last_active_at: new Date().toISOString(),
+    },
+    interaction: {
+      total_questions: totalQuestions,
+      avg_questions_per_unit:
+        completed > 0 ? Math.round((totalQuestions / completed) * 10) / 10 : null,
+    },
+    progress_snapshot: {
+      total_units: total,
+      completed_units: completed,
+      current_phase_index: current ? phaseIdx.get(current.phase_id) ?? null : null,
+      current_unit_id: current?.id ?? null,
+    },
+  };
+}
+
+// 把本批未处理事件压成给 AI 的「证据摘要」(只给语义线索)。
+function buildEventDigest(events: any[]): string {
+  const lines: string[] = [];
+  for (const e of events) {
+    const p = e?.payload ?? {};
+    if (e.type === 'unit_completed') {
+      lines.push(`[完成单元] ${p.title ?? p.unitId ?? '(无标题)'}`);
+    } else if (e.type === 'question_asked') {
+      const sel = p.selected_text ? `针对「${p.selected_text}」` : '';
+      lines.push(
+        `[提问 ${p.questionId ?? ''}] ${sel}问:${p.question ?? ''}`.trim(),
+      );
+    }
+  }
+  return lines.join('\n');
+}
+
+function buildSummarizeProfileMessages(args: {
+  learningType: string;
+  dynamicExcerpt: Record<string, unknown>;
+  eventDigest: string;
+}): ChatMessage[] {
+  const excerpt = {
+    mastered_concepts: (args.dynamicExcerpt as any)?.mastered_concepts ?? [],
+    weak_points: (args.dynamicExcerpt as any)?.weak_points ?? [],
+    interaction_signals: {
+      preferred_depth_observed:
+        (args.dynamicExcerpt as any)?.interaction_signals
+          ?.preferred_depth_observed ?? null,
+      recurring_question_patterns:
+        (args.dynamicExcerpt as any)?.interaction_signals
+          ?.recurring_question_patterns ?? [],
+    },
+  };
+  const user = [
+    `学习类型:${args.learningType}`,
+    '',
+    '当前动态层(关键部分):',
+    JSON.stringify(excerpt, null, 2),
+    '',
+    '本次新学习事件:',
+    args.eventDigest || '(无)',
+  ].join('\n');
+  return [
+    { role: 'system', content: SUMMARIZE_PROFILE_SYSTEM },
+    { role: 'user', content: user },
+  ];
+}
+
+function normKey(s: unknown): string {
+  return String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+// 把 AI 的 Merge Patch 合并进现有 dynamic 的语义字段(add 去重 + update 按键定位)。
+function mergeSemanticPatch(
+  dynamic: Record<string, any>,
+  patch: any,
+): Record<string, any> {
+  const now = new Date().toISOString();
+  const d = { ...dynamic };
+
+  // mastered_concepts
+  const mc: any[] = Array.isArray(d.mastered_concepts) ? [...d.mastered_concepts] : [];
+  const mcIdx = new Map(mc.map((x, i) => [normKey(x.concept), i]));
+  for (const add of patch?.mastered_concepts?.add ?? []) {
+    const k = normKey(add.concept);
+    if (!k) continue;
+    if (mcIdx.has(k)) continue; // 文本归一化去重(V1)
+    mc.push({
+      concept: add.concept,
+      source_unit_id: add.source_unit_id ?? null,
+      confidence: add.confidence ?? 'medium',
+      first_seen_at: now,
+      updated_at: now,
+    });
+    mcIdx.set(k, mc.length - 1);
+  }
+  for (const up of patch?.mastered_concepts?.update ?? []) {
+    const i = mcIdx.get(normKey(up.concept));
+    if (i === undefined) continue;
+    mc[i] = { ...mc[i], ...up, updated_at: now };
+  }
+  d.mastered_concepts = mc;
+
+  // weak_points
+  const wp: any[] = Array.isArray(d.weak_points) ? [...d.weak_points] : [];
+  const wpIdx = new Map(wp.map((x, i) => [normKey(x.topic), i]));
+  for (const add of patch?.weak_points?.add ?? []) {
+    const k = normKey(add.topic);
+    if (!k) continue;
+    if (wpIdx.has(k)) {
+      // 已存在同主题 → 视为 update,刷新证据/状态。
+      const i = wpIdx.get(k)!;
+      const prevEv = Array.isArray(wp[i].evidence) ? wp[i].evidence : [];
+      const newEv = Array.isArray(add.evidence) ? add.evidence : [];
+      wp[i] = {
+        ...wp[i],
+        evidence: [...new Set([...prevEv, ...newEv])],
+        evidence_refs: [
+          ...new Set([...(wp[i].evidence_refs ?? []), ...(add.evidence_refs ?? [])]),
+        ],
+        status: add.status ?? wp[i].status,
+        severity: add.severity ?? wp[i].severity,
+        updated_at: now,
+      };
+      continue;
+    }
+    wp.push({
+      topic: add.topic,
+      evidence: Array.isArray(add.evidence) ? add.evidence : [],
+      evidence_refs: Array.isArray(add.evidence_refs) ? add.evidence_refs : [],
+      status: add.status ?? 'open',
+      severity: add.severity ?? 'medium',
+      first_seen_at: now,
+      updated_at: now,
+    });
+    wpIdx.set(k, wp.length - 1);
+  }
+  for (const up of patch?.weak_points?.update ?? []) {
+    const i = wpIdx.get(normKey(up.topic));
+    if (i === undefined) continue;
+    wp[i] = { ...wp[i], ...up, updated_at: now };
+  }
+  // 互斥联动:已 resolved 的 weak_point 对应概念若未在 mastered 中,补一条 medium。
+  for (const w of wp) {
+    if (w.status === 'resolved' && !mcIdx.has(normKey(w.topic))) {
+      mc.push({
+        concept: w.topic,
+        source_unit_id: null,
+        confidence: 'medium',
+        first_seen_at: now,
+        updated_at: now,
+      });
+      mcIdx.set(normKey(w.topic), mc.length - 1);
+    }
+  }
+  d.weak_points = wp;
+  d.mastered_concepts = mc;
+
+  // interaction_signals 语义部分(计数字段稍后由工程覆盖)。
+  const is = { ...(d.interaction_signals ?? {}) };
+  const depth = patch?.interaction_signals?.preferred_depth_observed;
+  if (typeof depth === 'string' && depth && depth !== 'null') {
+    is.preferred_depth_observed = depth;
+  }
+  const patterns = patch?.interaction_signals?.recurring_question_patterns;
+  if (Array.isArray(patterns) && patterns.length) {
+    is.recurring_question_patterns = [
+      ...new Set([...(is.recurring_question_patterns ?? []), ...patterns]),
+    ];
+  }
+  d.interaction_signals = is;
+
+  return d;
+}
+
 // ── HTTP 入口 ────────────────────────────────────────────────────────
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -1102,6 +1390,93 @@ Deno.serve(async (req) => {
         } catch (e) {
           console.error('[gen_path] 失败:', e);
           return json({ error: '生成路径失败,请稍后重试。' }, 500);
+        }
+      }
+
+      case 'summarize_profile': {
+        // 档案归纳(写入弧语义层)。消费某 space 自上次归纳以来的未处理事件:
+        //   ① 代码重算计数/进度/节奏 ② LLM 归纳概念/薄弱点/深度
+        //   ③ 合并写 dynamic、把本批事件置 processed=true(按事件去重,幂等)。
+        const spaceId: string = body?.spaceId ?? '';
+        if (!spaceId) return json({ error: '缺少 spaceId' }, 400);
+        try {
+          // 读现有档案(dynamic + learning_type)。
+          const profRows = await sbRest(
+            `space_profiles?select=dynamic,learning_type&space_id=eq.${spaceId}&limit=1`,
+          );
+          if (!profRows[0]) return json({ ok: false, error: '档案不存在' }, 404);
+          const currentDynamic: Record<string, any> =
+            profRows[0].dynamic && typeof profRows[0].dynamic === 'object'
+              ? profRows[0].dynamic
+              : {};
+          const learningType = normalizeType(profRows[0].learning_type);
+
+          // 拉未处理事件(幂等的核心:processed=false)。
+          const events = await sbRest(
+            `learning_events?select=id,type,payload,created_at&space_id=eq.${spaceId}&processed=is.false&order=created_at.asc&limit=200`,
+          );
+
+          // 计数永远重算(即使无事件,也保证 progress 等是最新)。
+          const counts = await computeEngineeringCounts(spaceId);
+
+          let merged: Record<string, any> = { ...currentDynamic };
+
+          // 仅在有新事件时才跑 AI 归纳(省 token;无事件只刷计数)。
+          if (events.length > 0) {
+            const digest = buildEventDigest(events);
+            const messages = buildSummarizeProfileMessages({
+              learningType,
+              dynamicExcerpt: currentDynamic,
+              eventDigest: digest,
+            });
+            let patch: any = {};
+            try {
+              const raw = await callLLM({ tier: 'light', json: true, messages });
+              patch = parseJSONObject(raw);
+            } catch (llmErr) {
+              // 归纳失败不阻断:计数照常写,事件不置 processed,下次再归纳。
+              console.error('[summarize_profile] 归纳 LLM 失败:', llmErr);
+              patch = null;
+            }
+            if (patch && typeof patch === 'object') {
+              merged = mergeSemanticPatch(merged, patch);
+            }
+          }
+
+          // 工程计数覆盖(确保计数永远由代码说了算,§2.2)。
+          merged.pace = { ...(merged.pace ?? {}), ...counts.pace };
+          merged.interaction_signals = {
+            total_annotations: 0,
+            ...(merged.interaction_signals ?? {}),
+            ...counts.interaction,
+          };
+          merged.progress_snapshot = {
+            ...(merged.progress_snapshot ?? {}),
+            ...counts.progress_snapshot,
+          };
+
+          // 唯一一次写 dynamic。
+          const wrote = await sbPatch(
+            `space_profiles?space_id=eq.${spaceId}`,
+            { dynamic: merged, updated_at: new Date().toISOString() },
+          );
+
+          // 标记本批事件已处理(幂等:重复触发不再消费)。仅在写库成功后置位。
+          if (wrote && events.length > 0) {
+            const ids = events.map((e: any) => e.id).join(',');
+            await sbPatch(`learning_events?id=in.(${ids})`, { processed: true });
+          }
+
+          // 返回 dynamic 供 §4 验证「打印动态层」。
+          return json({
+            ok: wrote,
+            processedCount: events.length,
+            learningType,
+            dynamic: merged,
+          });
+        } catch (e) {
+          console.error('[summarize_profile] 失败:', e);
+          return json({ error: '归纳失败,请稍后重试。' }, 500);
         }
       }
 
