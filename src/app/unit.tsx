@@ -4,12 +4,14 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -52,6 +54,14 @@ const Reader = {
 
 const serif = Fonts?.serif ?? 'serif';
 const sans = Fonts?.sans ?? 'system-ui';
+
+const SHEET_MIN_RATIO = 0.45;
+const SHEET_MID_RATIO = 0.68;
+const SHEET_MAX_RATIO = 0.88;
+
+function clamp(n: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, n));
+}
 
 // 哪些块可以「点段问 AI」：段落与卡片（施工 §2.1：段落/卡片可点）。
 // 标题/导语属结构元素，不作为提问对象。
@@ -281,6 +291,7 @@ function Block({
 
 export default function UnitScreen() {
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   // 路径页点进来时设置的单元 id；未设置则回退到 SEED_UNIT_ID（独立打开 tab 也能用）。
   const currentUnitId = useCurrentUnitId();
 
@@ -316,6 +327,7 @@ export default function UnitScreen() {
   const [selSentence, setSelSentence] = useState<number | null>(null);
   const [selectedText, setSelectedText] = useState('');
   const [panelOpen, setPanelOpen] = useState(false);
+  const [sheetRatio, setSheetRatio] = useState(SHEET_MID_RATIO);
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
   const [answer, setAnswer] = useState<string | null>(null);
@@ -330,6 +342,45 @@ export default function UnitScreen() {
   const [recordsLoading, setRecordsLoading] = useState(false);
   const [records, setRecords] = useState<QuestionRecord[]>([]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  const closePanel = useCallback(() => setPanelOpen(false), []);
+
+  const sheetMinRatio = SHEET_MIN_RATIO;
+  const sheetMaxRatio = SHEET_MAX_RATIO;
+  const sheetHeight = clamp(sheetRatio, sheetMinRatio, sheetMaxRatio) * windowHeight;
+
+  const snapSheet = useCallback((ratio: number) => {
+    const points = [SHEET_MIN_RATIO, SHEET_MID_RATIO, SHEET_MAX_RATIO];
+    const next = points.reduce((best, p) =>
+      Math.abs(p - ratio) < Math.abs(best - ratio) ? p : best,
+    );
+    setSheetRatio(next);
+  }, []);
+
+  const sheetPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dy) > 4,
+        onPanResponderMove: (_, gesture) => {
+          const next = sheetRatio - gesture.dy / windowHeight;
+          setSheetRatio(clamp(next, sheetMinRatio, sheetMaxRatio));
+        },
+        onPanResponderRelease: (_, gesture) => {
+          const projected = sheetRatio -
+            (gesture.dy + gesture.vy * 120) / windowHeight;
+
+          if (gesture.dy > windowHeight * 0.16 && gesture.vy > 0.35) {
+            closePanel();
+            return;
+          }
+
+          snapSheet(clamp(projected, sheetMinRatio, sheetMaxRatio));
+        },
+        onPanResponderTerminate: () => snapSheet(sheetRatio),
+      }),
+    [closePanel, sheetMaxRatio, sheetMinRatio, sheetRatio, snapSheet, windowHeight],
+  );
 
   // 生成单元内容（§6.3）：未生成单元进入时调用。本步先在内存里渲染，
   // 写回固化是下一步（§6.4）。
@@ -474,10 +525,9 @@ export default function UnitScreen() {
     setAskError(null);
     setAsking(false);
     setSaveStatus('idle');
+    setSheetRatio(SHEET_MID_RATIO);
     setPanelOpen(true);
   };
-
-  const closePanel = () => setPanelOpen(false);
 
   const resetToInput = () => {
     setAnswer(null);
@@ -770,101 +820,115 @@ export default function UnitScreen() {
         </View>
       )}
 
-      {/* 提问面板（本步为占位：UI 就绪，发送尚未接 ai-task） */}
+      {/* 提问面板：底部抽屉，支持拖拽调整高度 */}
       <Modal
         visible={panelOpen}
         transparent
         animationType="slide"
         onRequestClose={closePanel}>
-        <Pressable style={styles.backdrop} onPress={closePanel} />
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          keyboardVerticalOffset={insets.top}
-          style={styles.sheetKeyboardWrap}>
-          <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
-          <View style={styles.sheetHandle} />
-
-          <View style={styles.sheetHeader}>
-            <Text style={styles.sheetTitle}>问 AI</Text>
-            <Pressable onPress={closePanel} hitSlop={10}>
-              <Text style={styles.sheetClose}>关闭</Text>
-            </Pressable>
-          </View>
-
-          {/* 引用被选中的段落（施工 §2.3） */}
-          <View style={styles.quoteBox}>
-            <Text style={styles.quoteText} numberOfLines={4}>
-              {selectedText}
-            </Text>
-          </View>
-
-          {asking ? (
-            <View style={styles.askingBox}>
-              <ActivityIndicator color={Reader.amberDeep} />
-              <Text style={styles.hint}>AI 正在思考…</Text>
-            </View>
-          ) : answer != null ? (
-            <>
-              <ScrollView
-                style={styles.answerScroll}
-                contentContainerStyle={styles.answerInner}>
-                <Markdown style={markdownStyles}>{answer}</Markdown>
-              </ScrollView>
-              {saveStatus !== 'idle' && (
-                <Text
-                  style={[
-                    styles.saveNote,
-                    saveStatus === 'failed' && styles.saveNoteFailed,
-                  ]}>
-                  {saveStatus === 'saving'
-                    ? '正在存入提问记录…'
-                    : saveStatus === 'saved'
-                      ? '✓ 已存入提问记录'
-                      : '未能存入提问记录（不影响阅读）'}
-                </Text>
-              )}
-              <Pressable style={styles.secondaryBtn} onPress={resetToInput}>
-                <Text style={styles.secondaryBtnText}>再问一个</Text>
-              </Pressable>
-            </>
-          ) : (
-            <>
-              {/* 快捷预设 chips */}
-              <View style={styles.chipsRow}>
-                {PRESET_CHIPS.map((c) => (
-                  <Pressable
-                    key={c.label}
-                    onPress={() => setQuestion(c.fill)}
-                    style={styles.chip}>
-                    <Text style={styles.chipText}>{c.label}</Text>
-                  </Pressable>
-                ))}
+        <View style={styles.modalRoot}>
+          <Pressable style={styles.backdrop} onPress={closePanel} />
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            keyboardVerticalOffset={insets.top}
+            pointerEvents="box-none"
+            style={styles.sheetKeyboardWrap}>
+            <View
+              style={[
+                styles.sheet,
+                {
+                  height: sheetHeight,
+                  paddingBottom: insets.bottom + 16,
+                },
+              ]}>
+              <View
+                style={styles.sheetDragArea}
+                {...sheetPanResponder.panHandlers}>
+                <View style={styles.sheetHandle} />
               </View>
 
-              <TextInput
-                style={styles.input}
-                placeholder="输入你的问题…"
-                placeholderTextColor={Reader.inkFaint}
-                value={question}
-                onChangeText={setQuestion}
-                multiline
-              />
+              <View style={styles.sheetHeader}>
+                <Text style={styles.sheetTitle}>问 AI</Text>
+                <Pressable onPress={closePanel} hitSlop={10}>
+                  <Text style={styles.sheetClose}>关闭</Text>
+                </Pressable>
+              </View>
 
-              {askError && <Text style={styles.errorNote}>{askError}</Text>}
+              {/* 引用被选中的段落（施工 §2.3） */}
+              <View style={styles.quoteBox}>
+                <Text style={styles.quoteText} numberOfLines={4}>
+                  {selectedText}
+                </Text>
+              </View>
 
-              <Pressable
-                disabled={!question.trim()}
-                style={[
-                  styles.sendBtn,
-                  !question.trim() && styles.sendBtnDisabled,
-                ]}
-                onPress={submitQuestion}>
-                <Text style={styles.sendBtnText}>发送</Text>
-              </Pressable>
-            </>
-          )}
-          </View>
-        </KeyboardAvoidingView>
+              {asking ? (
+                <View style={styles.askingBox}>
+                  <ActivityIndicator color={Reader.amberDeep} />
+                  <Text style={styles.hint}>AI 正在思考…</Text>
+                </View>
+              ) : answer != null ? (
+                <>
+                  <ScrollView
+                    style={styles.answerScroll}
+                    contentContainerStyle={styles.answerInner}>
+                    <Markdown style={markdownStyles}>{answer}</Markdown>
+                  </ScrollView>
+                  {saveStatus !== 'idle' && (
+                    <Text
+                      style={[
+                        styles.saveNote,
+                        saveStatus === 'failed' && styles.saveNoteFailed,
+                      ]}>
+                      {saveStatus === 'saving'
+                        ? '正在存入提问记录…'
+                        : saveStatus === 'saved'
+                          ? '✓ 已存入提问记录'
+                          : '未能存入提问记录（不影响阅读）'}
+                    </Text>
+                  )}
+                  <Pressable style={styles.secondaryBtn} onPress={resetToInput}>
+                    <Text style={styles.secondaryBtnText}>再问一个</Text>
+                  </Pressable>
+                </>
+              ) : (
+                <>
+                  {/* 快捷预设 chips */}
+                  <View style={styles.chipsRow}>
+                    {PRESET_CHIPS.map((c) => (
+                      <Pressable
+                        key={c.label}
+                        onPress={() => setQuestion(c.fill)}
+                        style={styles.chip}>
+                        <Text style={styles.chipText}>{c.label}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+
+                  <TextInput
+                    style={styles.input}
+                    placeholder="输入你的问题…"
+                    placeholderTextColor={Reader.inkFaint}
+                    value={question}
+                    onChangeText={setQuestion}
+                    multiline
+                  />
+
+                  {askError && <Text style={styles.errorNote}>{askError}</Text>}
+
+                  <Pressable
+                    disabled={!question.trim()}
+                    style={[
+                      styles.sendBtn,
+                      !question.trim() && styles.sendBtnDisabled,
+                    ]}
+                    onPress={submitQuestion}>
+                    <Text style={styles.sendBtnText}>发送</Text>
+                  </Pressable>
+                </>
+              )}
+            </View>
+          </KeyboardAvoidingView>
+        </View>
       </Modal>
 
       {/* 提问记录页（施工 §4）：全屏覆盖，列表倒序，可展开看完整问答 */}
@@ -1300,11 +1364,20 @@ const styles = StyleSheet.create({
   },
 
   // 提问面板（bottom sheet）
-  backdrop: {
+  modalRoot: {
     flex: 1,
+    justifyContent: 'flex-end',
+  },
+  backdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
     backgroundColor: 'rgba(0,0,0,0.35)',
   },
   sheetKeyboardWrap: {
+    flex: 1,
     justifyContent: 'flex-end',
   },
   sheet: {
@@ -1312,19 +1385,22 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     paddingHorizontal: 20,
-    paddingTop: 10,
     maxWidth: 760,
     width: '100%',
     alignSelf: 'center',
-    maxHeight: '88%',
+    overflow: 'hidden',
+  },
+  sheetDragArea: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingTop: 10,
+    paddingBottom: 12,
   },
   sheetHandle: {
-    alignSelf: 'center',
     width: 38,
     height: 4,
     borderRadius: 2,
     backgroundColor: Reader.line,
-    marginBottom: 12,
   },
   sheetHeader: {
     flexDirection: 'row',
@@ -1392,16 +1468,18 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
   askingBox: {
+    flex: 1,
     paddingVertical: 28,
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 10,
   },
   answerScroll: {
-    maxHeight: 300,
+    flex: 1,
     marginTop: 2,
   },
   answerInner: {
-    paddingBottom: 4,
+    paddingBottom: 12,
   },
   saveNote: {
     fontFamily: sans,
