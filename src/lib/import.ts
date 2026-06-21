@@ -7,8 +7,10 @@
 //   · expo-document-picker: getDocumentAsync({ type, multiple, copyToCacheDirectory })
 //     → { canceled, assets:[{ uri, name, size?, mimeType? }] }
 //   · expo-file-system: new File(uri).bytes() → Uint8Array(读原始字节用于上传)
-import * as DocumentPicker from 'expo-document-picker';
-import { File } from 'expo-file-system';
+//
+// ⚠️ 这两个是原生模块,故用「懒加载」:仅在用户真正发起导入时才 require,
+//    避免登录/首页等普通路径在 eval 期触碰原生模块——若某个构建没装上对应 pod,
+//    静态 import 会在加载首页时直接崩溃(登录即闪退)。懒加载下最坏只是导入按钮报错。
 
 import {
   IMPORT_ALLOWED_EXTENSIONS,
@@ -57,6 +59,12 @@ export async function pickImportFiles(): Promise<{
   canceled?: boolean;
   error?: string;
 }> {
+  let DocumentPicker: typeof import('expo-document-picker');
+  try {
+    DocumentPicker = await import('expo-document-picker');
+  } catch {
+    return { error: '导入功能需要更新到最新版 App(缺少所需原生模块)。' };
+  }
   const res = await DocumentPicker.getDocumentAsync({
     type: '*/*',
     multiple: true,
@@ -101,6 +109,7 @@ function objectId(): string {
 
 /** 上传一个文件到 imports/{uid}/{id}.{ext},返回桶内对象路径。 */
 async function uploadOne(uid: string, f: PickedFile): Promise<string> {
+  const { File } = await import('expo-file-system'); // 懒加载原生模块
   const bytes = await new File(f.uri).bytes(); // Uint8Array
   const objectPath = `${uid}/${objectId()}.${f.format}`;
   const { error } = await supabase.storage
