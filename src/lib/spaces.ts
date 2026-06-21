@@ -35,7 +35,7 @@ export async function createSpace(
     .single();
   if (ins.error) {
     const msg = /SPACE_LIMIT_REACHED/.test(ins.error.message)
-      ? '已达内测期空间上限（最多 3 个）。'
+      ? '已达当前可创建的学习空间上限。邀请好友可再解锁。'
       : ins.error.message;
     return { spaceId: null, error: msg };
   }

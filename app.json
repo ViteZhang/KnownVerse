@@ -9,10 +9,10 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "icon": "./assets/images/icon.png",
-      "bundleIdentifier": "com.dreamerlab.learnpath.app"
+      "bundleIdentifier": "cn.dreamerlab.learnpath.app"
     },
     "android": {
-      "package": "com.learnpath.app",
+      "package": "cn.dreamerlab.learnpath.app",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

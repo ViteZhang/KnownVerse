@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { fetchMyInvites } from '@/lib/invites';
+import { fetchReferralInfo } from '@/lib/referral';
 import { supabase } from '@/lib/supabase';
 
 const C = {
@@ -35,21 +35,21 @@ export function GeneralSettingsView({
   const [loading, setLoading] = useState(true);
   const [email, setEmail] = useState('');
   const [userId, setUserId] = useState('');
-  const [remaining, setRemaining] = useState(0);
+  const [quota, setQuota] = useState(0);
 
   useEffect(() => {
     if (!visible) return;
     let active = true;
     void Promise.resolve().then(async () => {
       setLoading(true);
-      const [{ data: { session } }, inviteRes] = await Promise.all([
+      const [{ data: { session } }, info] = await Promise.all([
         supabase.auth.getSession(),
-        fetchMyInvites(),
+        fetchReferralInfo(),
       ]);
       if (!active) return;
       setEmail(session?.user?.email ?? '');
       setUserId(session?.user?.id ?? '');
-      setRemaining(inviteRes.remaining);
+      if (!info.error) setQuota(info.spaceQuota);
       setLoading(false);
     });
     return () => {
@@ -81,8 +81,7 @@ export function GeneralSettingsView({
               <Text style={styles.sectionTitle}>账号</Text>
               <InfoRow label="登录身份" value={email || '未登录'} />
               <InfoRow label="用户 ID" value={userId || '—'} mono />
-              <InfoRow label="身份" value="内测用户" />
-              <InfoRow label="邀请名额" value={`剩余 ${remaining} 个`} />
+              <InfoRow label="可创建学习空间" value={`${quota} 个`} />
             </View>
 
             <View style={styles.card}>
