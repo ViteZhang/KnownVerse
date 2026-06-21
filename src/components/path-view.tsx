@@ -14,6 +14,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ensureTestSession } from '@/lib/auth';
 import {
+  importFilesToSpace,
+  ImportResult,
+  PickedFile,
+  pickImportFiles,
+} from '@/lib/import';
+import {
   computePhaseStatuses,
   deleteSpace,
   fetchSpacePath,
@@ -60,6 +66,14 @@ export function PathView({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  // 空间设置菜单 + 导入流程。
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [picked, setPicked] = useState<PickedFile[]>([]);
+  const [importing, setImporting] = useState(false);
+  const [importErr, setImportErr] = useState<string | null>(null);
+  const [importResult, setImportResult] = useState<ImportResult | null>(null);
+
   const doDelete = async () => {
     if (!path?.space || deleting) return;
     setDeleting(true);
@@ -82,6 +96,42 @@ export function PathView({
     setLoading(false);
   }, [spaceId]);
 
+  // ── 导入内容(§2)────────────────────────────────────────────────────
+  const openImport = () => {
+    setMenuOpen(false);
+    setPicked([]);
+    setImportErr(null);
+    setImportResult(null);
+    setImportOpen(true);
+  };
+
+  const doPick = async () => {
+    setImportErr(null);
+    setImportResult(null);
+    const r = await pickImportFiles();
+    if (r.canceled) return;
+    if (r.error) {
+      setImportErr(r.error);
+      return;
+    }
+    setPicked(r.files ?? []);
+  };
+
+  const doImport = async () => {
+    if (!path?.space || picked.length === 0 || importing) return;
+    setImporting(true);
+    setImportErr(null);
+    const res = await importFilesToSpace(path.space.id, picked);
+    setImporting(false);
+    if (!res.ok && res.error) {
+      setImportErr(res.error);
+      return;
+    }
+    setImportResult(res);
+    setPicked([]);
+    void load(); // 刷新路径,新「导入内容」阶段即时可见可进
+  };
+
   useEffect(() => {
     if (visible) void Promise.resolve().then(load);
   }, [visible, load]);
@@ -99,7 +149,7 @@ export function PathView({
           </Text>
           <View style={styles.topActions}>
             {path?.space && (
-              <Pressable onPress={() => setConfirmDelete(true)} hitSlop={10}>
+              <Pressable onPress={() => setMenuOpen(true)} hitSlop={10}>
                 <Text style={styles.more}>⋯</Text>
               </Pressable>
             )}
@@ -184,6 +234,118 @@ export function PathView({
           </ScrollView>
         )}
 
+        {/* 空间设置菜单(§2:导入内容 / 删除空间) */}
+        <Modal visible={menuOpen} transparent animationType="fade">
+          <Pressable style={styles.menuBackdrop} onPress={() => setMenuOpen(false)}>
+            <View style={[styles.menuSheet, { paddingBottom: insets.bottom + 8 }]}>
+              <Pressable
+                style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}
+                onPress={openImport}>
+                <Text style={styles.menuItemText}>导入内容</Text>
+                <Text style={styles.menuItemSub}>把已有的 md / txt / docx 逐字导入</Text>
+              </Pressable>
+              <View style={styles.menuDivider} />
+              <Pressable
+                style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}
+                onPress={() => {
+                  setMenuOpen(false);
+                  setConfirmDelete(true);
+                }}>
+                <Text style={[styles.menuItemText, styles.menuItemDanger]}>删除空间</Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Modal>
+
+        {/* 导入内容流程(§2 选文件 → 上传 → 落库) */}
+        <Modal visible={importOpen} transparent animationType="slide">
+          <View style={styles.confirmBackdrop}>
+            <View style={styles.importCard}>
+              <Text style={styles.confirmTitle}>导入内容</Text>
+
+              {importResult ? (
+                // 成功态:汇报落库结果 + 跳过项。
+                <View style={{ gap: 8 }}>
+                  <Text style={styles.importDone}>
+                    ✓ 已导入 {importResult.createdUnits ?? 0} 个单元
+                    {importResult.createdPhases
+                      ? `(新增「导入内容」阶段)`
+                      : ''}
+                    。
+                  </Text>
+                  {importResult.skipped && importResult.skipped.length > 0 && (
+                    <View style={styles.skippedBox}>
+                      <Text style={styles.skippedTitle}>以下文件被跳过:</Text>
+                      {importResult.skipped.map((s, i) => (
+                        <Text key={i} style={styles.skippedItem}>
+                          ・{s.filename} —— {s.reason}
+                        </Text>
+                      ))}
+                    </View>
+                  )}
+                  <Pressable
+                    style={styles.primaryBtn}
+                    onPress={() => setImportOpen(false)}>
+                    <Text style={styles.primaryBtnText}>完成</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <View style={{ gap: 12 }}>
+                  <Text style={styles.confirmText}>
+                    选择已有的 md / txt / docx 文件,内容会逐字导入为可阅读、可「选词问 AI」的单元——不重新生成、不改写。
+                  </Text>
+
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.pickBtn,
+                      pressed && styles.unitRowPressed,
+                    ]}
+                    disabled={importing}
+                    onPress={doPick}>
+                    <Text style={styles.pickBtnText}>
+                      {picked.length > 0 ? '重新选择文件' : '选择文件'}
+                    </Text>
+                  </Pressable>
+
+                  {picked.length > 0 && (
+                    <View style={styles.pickedBox}>
+                      {picked.map((f) => (
+                        <Text key={f.tempId} style={styles.pickedItem} numberOfLines={1}>
+                          ・{f.filename}
+                        </Text>
+                      ))}
+                    </View>
+                  )}
+
+                  {importErr && <Text style={styles.importErr}>{importErr}</Text>}
+
+                  <Pressable
+                    style={[
+                      styles.primaryBtn,
+                      (picked.length === 0 || importing) && styles.btnDisabled,
+                    ]}
+                    disabled={picked.length === 0 || importing}
+                    onPress={doImport}>
+                    {importing ? (
+                      <ActivityIndicator color="#fff" />
+                    ) : (
+                      <Text style={styles.primaryBtnText}>
+                        {picked.length > 0 ? `导入 ${picked.length} 个文件` : '导入'}
+                      </Text>
+                    )}
+                  </Pressable>
+                  <Pressable
+                    style={styles.cancelBtn}
+                    disabled={importing}
+                    onPress={() => setImportOpen(false)}>
+                    <Text style={styles.cancelBtnText}>取消</Text>
+                  </Pressable>
+                </View>
+              )}
+            </View>
+          </View>
+        </Modal>
+
         {/* 删除空间二次确认（迭代 §7） */}
         <Modal visible={confirmDelete} transparent animationType="fade">
           <View style={styles.confirmBackdrop}>
@@ -246,6 +408,70 @@ const styles = StyleSheet.create({
   },
   confirmTitle: { fontSize: 18, fontWeight: '700', color: C.ink },
   confirmText: { fontSize: 14, lineHeight: 21, color: C.inkSoft },
+  // 设置菜单(底部弹出)
+  menuBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    justifyContent: 'flex-end',
+  },
+  menuSheet: {
+    backgroundColor: C.card,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    paddingHorizontal: 8,
+    paddingTop: 8,
+  },
+  menuItem: { paddingVertical: 14, paddingHorizontal: 16, borderRadius: 12, gap: 3 },
+  menuItemPressed: { backgroundColor: C.accentSoft },
+  menuItemText: { fontSize: 16, fontWeight: '600', color: C.ink },
+  menuItemSub: { fontSize: 12.5, color: C.inkFaint },
+  menuItemDanger: { color: '#B23B3B' },
+  menuDivider: { height: 1, backgroundColor: C.line, marginHorizontal: 16 },
+  // 导入流程
+  importCard: {
+    backgroundColor: C.bg,
+    borderRadius: 18,
+    padding: 22,
+    gap: 12,
+    maxWidth: 420,
+    width: '100%',
+  },
+  pickBtn: {
+    borderWidth: 1.5,
+    borderColor: C.accent,
+    borderStyle: 'dashed',
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  pickBtnText: { color: C.accent, fontSize: 15, fontWeight: '600' },
+  pickedBox: {
+    backgroundColor: C.accentSoft,
+    borderRadius: 10,
+    padding: 12,
+    gap: 4,
+  },
+  pickedItem: { fontSize: 13.5, color: C.inkSoft },
+  importErr: { fontSize: 13, color: '#B23B3B', lineHeight: 19 },
+  importDone: { fontSize: 15, color: '#2E7D32', fontWeight: '600', lineHeight: 22 },
+  skippedBox: {
+    backgroundColor: '#FBF3E8',
+    borderRadius: 10,
+    padding: 12,
+    gap: 3,
+  },
+  skippedTitle: { fontSize: 13, fontWeight: '600', color: C.accent },
+  skippedItem: { fontSize: 12.5, color: C.inkSoft, lineHeight: 18 },
+  primaryBtn: {
+    backgroundColor: C.accent,
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+    marginTop: 2,
+    minHeight: 46,
+    justifyContent: 'center',
+  },
+  primaryBtnText: { color: '#fff', fontSize: 15, fontWeight: '700' },
   deleteBtn: {
     backgroundColor: '#B23B3B',
     borderRadius: 12,
