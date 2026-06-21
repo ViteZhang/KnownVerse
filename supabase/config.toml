@@ -9,3 +9,8 @@ verify_jwt = false
 [functions.redeem-invite]
 # 激活/注册时用户还没登录，必须允许匿名调用。
 verify_jwt = false
+
+[functions.import-content]
+# 手测期：与 ai-task 一致关闭 JWT 校验。
+# ⚠️ 接进 App 后改回 true 并校验 caller 拥有 spaceId（Step 5 收口）。
+verify_jwt = false
