@@ -14,3 +14,7 @@ verify_jwt = false
 # 手测期：与 ai-task 一致关闭 JWT 校验。
 # ⚠️ 接进 App 后改回 true 并校验 caller 拥有 spaceId（Step 5 收口）。
 verify_jwt = false
+
+[functions.delete-account]
+# 账号删除必须是本人:平台先校验 JWT,函数内再 getUser() 二次确认身份(Stage 2 §1)。
+verify_jwt = true

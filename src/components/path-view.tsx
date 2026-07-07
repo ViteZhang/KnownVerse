@@ -19,6 +19,7 @@ import {
   PickedFile,
   pickImportFiles,
 } from '@/lib/import';
+import { fetchReadingProgress } from '@/lib/reading-progress';
 import {
   computePhaseStatuses,
   deleteSpace,
@@ -58,11 +59,17 @@ export function PathView({
   visible: boolean;
   spaceId: string | null;
   onClose: () => void;
-  onOpenUnit: (unitId: string) => void;
+  onOpenUnit: (unitId: string, anchor?: string | null) => void;
 }) {
   const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
   const [path, setPath] = useState<SpacePath | null>(null);
+  // 断点续学：上次读到的单元 + 单元内位置（读服务端 reading_progress）。
+  const [resume, setResume] = useState<{
+    unitId: string;
+    anchor: string | null;
+    title: string;
+  } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -93,6 +100,21 @@ export function PathView({
     await ensureTestSession();
     const res = await fetchSpacePath(spaceId ?? undefined);
     setPath(res);
+    // 断点续学：读该空间的最近阅读位置，解析出单元标题用于「继续学习」按钮。
+    const sid = res.space?.id;
+    if (sid) {
+      const prog = await fetchReadingProgress(sid);
+      const unit = prog
+        ? res.phases.flatMap((p) => p.units).find((u) => u.id === prog.unit_id)
+        : null;
+      setResume(
+        prog && unit
+          ? { unitId: prog.unit_id, anchor: prog.anchor, title: unit.title }
+          : null,
+      );
+    } else {
+      setResume(null);
+    }
     setLoading(false);
   }, [spaceId]);
 
@@ -180,6 +202,20 @@ export function PathView({
               styles.list,
               { paddingBottom: insets.bottom + 24 },
             ]}>
+            {resume && (
+              <Pressable
+                style={({ pressed }) => [
+                  styles.resumeCard,
+                  pressed && styles.resumeCardPressed,
+                ]}
+                onPress={() => onOpenUnit(resume.unitId, resume.anchor)}>
+                <Text style={styles.resumeLabel}>继续学习</Text>
+                <Text style={styles.resumeTitle} numberOfLines={2}>
+                  {resume.title}
+                </Text>
+                <Text style={styles.resumeGo}>回到上次进度 →</Text>
+              </Pressable>
+            )}
             {computePhaseStatuses(path.phases).map((p) => {
               const locked = p.computed === 'locked';
               return (
@@ -498,6 +534,23 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   list: { padding: 16, gap: 18, maxWidth: 760, width: '100%', alignSelf: 'center' },
+  // 「继续学习」卡片（对齐网页端黑底 resume-hero）
+  resumeCard: {
+    backgroundColor: C.ink,
+    borderRadius: 16,
+    padding: 16,
+    gap: 8,
+  },
+  resumeCardPressed: { opacity: 0.9 },
+  resumeLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.8,
+    color: 'rgba(255,255,255,0.6)',
+    textTransform: 'uppercase',
+  },
+  resumeTitle: { fontSize: 16, fontWeight: '600', color: '#fff', lineHeight: 22 },
+  resumeGo: { fontSize: 13, fontWeight: '600', color: C.accent, marginTop: 2 },
   phase: { gap: 8 },
   phaseHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   phaseTitle: { fontSize: 16, fontWeight: '700', color: C.ink },

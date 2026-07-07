@@ -95,8 +95,8 @@ export default function HomeScreen() {
     setPathOpen(true);
   };
 
-  const openUnitFromPath = (unitId: string) => {
-    setCurrentUnitId(unitId);
+  const openUnitFromPath = (unitId: string, anchor: string | null = null) => {
+    setCurrentUnitId(unitId, anchor);
     setPathOpen(false);
     setTimeout(() => router.push('/unit'), 200);
   };

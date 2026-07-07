@@ -23,6 +23,7 @@ import {
   signUpWithEmail,
   verifySignupOtp,
 } from '@/lib/auth';
+import { openLegalLink } from '@/lib/legal';
 import { setPendingReferral } from '@/lib/referral';
 
 const C = {
@@ -202,6 +203,8 @@ export function AuthScreen() {
                 <Text style={styles.otpBack}>改邮箱</Text>
               </Pressable>
             </View>
+
+            <ConsentLine />
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -286,8 +289,26 @@ export function AuthScreen() {
             ? '新朋友也可以直接「注册」一个账号。'
             : '注册即创建你的学习空间,默认可建 2 个。'}
         </Text>
+
+        <ConsentLine />
       </ScrollView>
     </KeyboardAvoidingView>
+  );
+}
+
+// 注册同意行(Stage 2 §3):书名号部分可点开;OAuth 与邮箱注册都覆盖。
+function ConsentLine() {
+  return (
+    <Text style={styles.consent}>
+      注册即代表你同意
+      <Text style={styles.consentLink} onPress={() => openLegalLink('terms')}>
+        《用户协议》
+      </Text>
+      与
+      <Text style={styles.consentLink} onPress={() => openLegalLink('privacy')}>
+        《隐私政策》
+      </Text>
+    </Text>
   );
 }
 
@@ -433,4 +454,12 @@ const styles = StyleSheet.create({
     marginTop: 10,
     lineHeight: 19,
   },
+  consent: {
+    fontSize: 12,
+    color: C.inkFaint,
+    textAlign: 'center',
+    marginTop: 18,
+    lineHeight: 18,
+  },
+  consentLink: { color: C.accent, fontWeight: '600' },
 });

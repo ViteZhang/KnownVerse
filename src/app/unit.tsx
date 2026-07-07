@@ -1,9 +1,11 @@
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Modal,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   PanResponder,
   Platform,
   Pressable,
@@ -17,9 +19,15 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Markdown from 'react-native-markdown-display';
 
+import { ReportSheet } from '@/components/report-sheet';
 import { askAI, genUnit, genUnitStream } from '@/lib/ai';
 import { ensureTestSession } from '@/lib/auth';
-import { setCurrentUnitId, useCurrentUnitId } from '@/lib/current-unit';
+import {
+  consumePendingAnchor,
+  setCurrentUnitId,
+  useCurrentUnitId,
+} from '@/lib/current-unit';
+import { saveReadingProgress } from '@/lib/reading-progress';
 import { fetchSpacePath, findNextUnit, markUnitDone } from '@/lib/spaces';
 import {
   fetchQuestions,
@@ -295,6 +303,15 @@ export default function UnitScreen() {
   // 路径页点进来时设置的单元 id；未设置则回退到 SEED_UNIT_ID（独立打开 tab 也能用）。
   const currentUnitId = useCurrentUnitId();
 
+  // ── 断点续学（跨端）：滚动时防抖写 anchor；「继续学习」带 anchor 进来则恢复位置。──
+  const scrollRef = useRef<ScrollView>(null);
+  const articleYRef = useRef(0); // article 容器在滚动内容里的 y
+  const blockYRef = useRef<Record<number, number>>({}); // 各块相对 article 的 y
+  const scrollYRef = useRef(0); // 当前滚动位置
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingAnchorRef = useRef<string | null>(null); // 本次打开待恢复的 anchor
+  const restoredRef = useRef(false);
+
   const [loading, setLoading] = useState(true);
   const [unit, setUnit] = useState<Unit | null>(null);
   const [email, setEmail] = useState<string | null>(null);
@@ -336,6 +353,12 @@ export default function UnitScreen() {
   const [saveStatus, setSaveStatus] = useState<
     'idle' | 'saving' | 'saved' | 'failed'
   >('idle');
+  // 当前实时回答落库后的 questions.id(举报用;未落库为 null)。
+  const [answerQuestionId, setAnswerQuestionId] = useState<string | null>(null);
+  // 举报弹层:被举报回答的 questions.id（'' 表示实时回答尚未落库,仍可举报）。
+  const [reportTarget, setReportTarget] = useState<{ qid: string | null } | null>(
+    null,
+  );
 
   // 提问记录页（施工 §4）。
   const [recordsOpen, setRecordsOpen] = useState(false);
@@ -443,6 +466,10 @@ export default function UnitScreen() {
     setSelSentence(null);
     setSelectedText('');
     setGenError(null);
+    // 本次打开的续学锚点（「继续学习」带进来则有值），恢复标志复位。
+    pendingAnchorRef.current = consumePendingAnchor();
+    restoredRef.current = false;
+    blockYRef.current = {};
 
     // 1) 先确保以测试用户登录（Step 0 临时手段），这样读取才能通过 RLS。
     const auth = await ensureTestSession();
@@ -487,6 +514,83 @@ export default function UnitScreen() {
   }, [load]);
 
   const blocks = useMemo(() => unit?.content ?? [], [unit?.content]);
+
+  // 标题块（h2）在 content[] 里的序号 —— anchor 的取值域（与网页端一致）。
+  const h2Indices = useMemo(
+    () => blocks.map((b, i) => (b.type === 'h2' ? i : -1)).filter((i) => i >= 0),
+    [blocks],
+  );
+
+  // 块 i 在滚动内容里的绝对 y。
+  const blockAbsY = useCallback((i: number): number | null => {
+    const by = blockYRef.current[i];
+    if (by == null) return null;
+    return articleYRef.current + by;
+  }, []);
+
+  // 当前视口顶部最近的 h2 序号（字符串），用作 anchor；没有则 null（视为从头）。
+  const computeAnchor = useCallback((): string | null => {
+    const top = scrollYRef.current + 80; // 视口顶部略下留白
+    let cur: number | null = null;
+    for (const i of h2Indices) {
+      const y = blockAbsY(i);
+      if (y != null && y <= top) cur = i;
+    }
+    return cur == null ? null : String(cur);
+  }, [h2Indices, blockAbsY]);
+
+  // 防抖写入断点（停止滚动约 1.5s）。仅在有内容、非生成中时记录。
+  const scheduleSave = useCallback(() => {
+    if (!unit || generating || blocks.length === 0) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      void saveReadingProgress(unit.space_id, unit.id, computeAnchor());
+    }, 1500);
+  }, [unit, generating, blocks.length, computeAnchor]);
+
+  const onScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      scrollYRef.current = e.nativeEvent.contentOffset.y;
+      scheduleSave();
+    },
+    [scheduleSave],
+  );
+
+  // 恢复续学位置：内容就绪且带 anchor 时，等首屏布局测量完再滚过去（重试几次兜底）。
+  useEffect(() => {
+    if (restoredRef.current) return;
+    const anchor = pendingAnchorRef.current;
+    if (!anchor || blocks.length === 0 || generating) return;
+    const idx = Number(anchor);
+    if (!Number.isFinite(idx)) {
+      restoredRef.current = true;
+      return;
+    }
+    let tries = 0;
+    const tryScroll = () => {
+      const y = blockAbsY(idx);
+      if (y != null) {
+        restoredRef.current = true;
+        scrollRef.current?.scrollTo({ y: Math.max(y - 20, 0), animated: false });
+        return;
+      }
+      if (++tries < 12) setTimeout(tryScroll, 120); // 等 onLayout 填好偏移
+      else restoredRef.current = true;
+    };
+    const t = setTimeout(tryScroll, 120);
+    return () => clearTimeout(t);
+  }, [blocks.length, generating, blockAbsY]);
+
+  // 离开单元页时冲一次最终位置（best-effort）。
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      if (unit && blocks.length > 0) {
+        void saveReadingProgress(unit.space_id, unit.id, computeAnchor());
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unit?.id]);
 
   const selectedBlock =
     selectedIndex != null ? blocks[selectedIndex] : undefined;
@@ -546,6 +650,7 @@ export default function UnitScreen() {
     setAskError(null);
     setAnswer(null);
     setSaveStatus('idle');
+    setAnswerQuestionId(null);
 
     const res = await askAI({
       spaceId: unit.space_id,
@@ -572,7 +677,10 @@ export default function UnitScreen() {
       selectedText,
       question: q,
       answer: res.answer,
-    }).then((r) => setSaveStatus(r.ok ? 'saved' : 'failed'));
+    }).then((r) => {
+      setSaveStatus(r.ok ? 'saved' : 'failed');
+      if (r.ok && r.id) setAnswerQuestionId(r.id);
+    });
   }, [unit, selectedIndex, question, asking, selectedText, blocks]);
 
   // 打开提问记录页：每次打开都重新拉取，确保新提问能出现。
@@ -652,7 +760,10 @@ export default function UnitScreen() {
         <Text style={styles.backText}>‹ 返回</Text>
       </Pressable>
       <ScrollView
+        ref={scrollRef}
         style={styles.scroll}
+        onScroll={onScroll}
+        scrollEventThrottle={100}
         contentContainerStyle={[
           styles.content,
           { paddingBottom: insets.bottom + 150 },
@@ -709,7 +820,11 @@ export default function UnitScreen() {
         )}
 
         {!loading && unit && (
-          <View style={styles.article}>
+          <View
+            style={styles.article}
+            onLayout={(e) => {
+              articleYRef.current = e.nativeEvent.layout.y;
+            }}>
             <View style={styles.articleHeader}>
               <Text style={styles.eyebrow}>
                 单元学习{email ? ` · 已登录 ${email}` : ''}
@@ -740,15 +855,20 @@ export default function UnitScreen() {
               // 已有块：逐段渲染；仍在生成时底部挂一个「正在生成…」脚注。
               <>
                 {blocks.map((block, i) => (
-                  <Block
+                  <View
                     key={i}
-                    block={block}
-                    index={i}
-                    selected={selectedIndex === i}
-                    selSentence={selSentence}
-                    onSelect={onSelectBlock}
-                    onSelectSentence={onSelectSentence}
-                  />
+                    onLayout={(e) => {
+                      blockYRef.current[i] = e.nativeEvent.layout.y;
+                    }}>
+                    <Block
+                      block={block}
+                      index={i}
+                      selected={selectedIndex === i}
+                      selSentence={selSentence}
+                      onSelect={onSelectBlock}
+                      onSelectSentence={onSelectSentence}
+                    />
+                  </View>
                 ))}
                 {generating ? (
                   <View style={styles.genFooter}>
@@ -889,6 +1009,12 @@ export default function UnitScreen() {
                   <Pressable style={styles.secondaryBtn} onPress={resetToInput}>
                     <Text style={styles.secondaryBtnText}>再问一个</Text>
                   </Pressable>
+                  <Pressable
+                    hitSlop={8}
+                    style={styles.reportBtn}
+                    onPress={() => setReportTarget({ qid: answerQuestionId })}>
+                    <Text style={styles.reportText}>举报这条回答</Text>
+                  </Pressable>
                 </>
               ) : (
                 <>
@@ -998,6 +1124,12 @@ export default function UnitScreen() {
                           </Text>
                         </View>
                         <Markdown style={markdownStyles}>{rec.answer}</Markdown>
+                        <Pressable
+                          hitSlop={8}
+                          style={styles.reportBtn}
+                          onPress={() => setReportTarget({ qid: rec.id })}>
+                          <Text style={styles.reportText}>举报这条回答</Text>
+                        </Pressable>
                       </View>
                     )}
                   </Pressable>
@@ -1007,6 +1139,13 @@ export default function UnitScreen() {
           )}
         </View>
       </Modal>
+
+      {/* 举报 AI 回答(Stage 2 §2) */}
+      <ReportSheet
+        visible={reportTarget !== null}
+        questionId={reportTarget?.qid ?? null}
+        onClose={() => setReportTarget(null)}
+      />
 
       {/* 完成反馈（§6.4）：进度 +1、阶段解锁/结业、继续下一个 */}
       <Modal visible={!!feedback} transparent animationType="fade">
@@ -1505,6 +1644,8 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: Reader.inkBody,
   },
+  reportBtn: { alignSelf: 'center', marginTop: 10, paddingVertical: 4 },
+  reportText: { fontFamily: sans, fontSize: 12.5, color: Reader.inkFaint, fontWeight: '600' },
   sendBtn: {
     backgroundColor: Reader.ink,
     borderRadius: 12,
