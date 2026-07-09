@@ -420,6 +420,58 @@ async function sbCount(query: string): Promise<number> {
   }
 }
 
+// ── 积分计量(Phase 3 §6):调 LLM 前先扣费 ───────────────────────────────
+// service-role 调 RPC。spend_credits 只服务端可调,扣「空间所有者」的积分。
+async function sbRpc(fn: string, args: Record<string, unknown>): Promise<any> {
+  const url = Deno.env.get('SUPABASE_URL');
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!url || !key) return null;
+  const resp = await fetch(`${url}/rest/v1/rpc/${fn}`, {
+    method: 'POST',
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(args),
+  });
+  if (!resp.ok) throw new Error(`rpc ${fn} 失败 ${resp.status}: ${await resp.text()}`);
+  return await resp.json();
+}
+
+// 空间所有者(扣谁的积分)。读不到则 null(mock/非法 spaceId)。
+async function fetchSpaceOwner(spaceId: string): Promise<string | null> {
+  if (!spaceId) return null;
+  const rows = await sbRest(`spaces?select=user_id&id=eq.${spaceId}&limit=1`);
+  return rows?.[0]?.user_id ?? null;
+}
+
+// 扣费单价(单一真源 billing_config;读不到用锁定默认兜底)。
+async function fetchCosts(): Promise<{ unit: number; ask: number }> {
+  const rows = await sbRest(
+    `billing_config?select=cost_unit_generation,cost_ask_ai&id=eq.true&limit=1`,
+  );
+  return {
+    unit: rows?.[0]?.cost_unit_generation ?? 10,
+    ask: rows?.[0]?.cost_ask_ai ?? 1,
+  };
+}
+
+// 扣费:返回 spend_credits 的 jsonb {ok, reason?, balance?}。异常向上抛。
+async function spendCredits(
+  user: string,
+  cost: number,
+  reason: string,
+  idem: string | null,
+): Promise<{ ok: boolean; reason?: string; balance?: number }> {
+  return await sbRpc('spend_credits', {
+    p_user: user,
+    p_cost: cost,
+    p_reason: reason,
+    p_idem: idem,
+  });
+}
+
 // ── 内容模板配置化(施工·第二优先一 §3) ────────────────────────────────
 // L2 类型层提示词正文存 prompt_templates 表(改模板不发版);函数运行时按
 // (learning_type, kind) 取 active 最高版本。读不到则回退到下方内置默认——
@@ -1135,6 +1187,22 @@ Deno.serve(async (req) => {
           question,
         });
 
+        // 计量扣费(§6):问 AI 扣 cost_ask_ai。付费方=空间所有者;mock/无 spaceId 不扣(手测放行)。
+        // 幂等键用客户端传的 idemKey(同一次提问重试不重复扣;失败重试也免费)。
+        const askOwner = await fetchSpaceOwner(spaceId);
+        if (askOwner) {
+          const { ask: askCost } = await fetchCosts();
+          const askIdem =
+            typeof body?.idemKey === 'string' && body.idemKey ? body.idemKey : null;
+          const paid = await spendCredits(askOwner, askCost, 'ask_ai', askIdem);
+          if (!paid?.ok) {
+            return json(
+              { error: 'CREDITS_EXHAUSTED', reason: paid?.reason, balance: paid?.balance, needed: askCost },
+              402,
+            );
+          }
+        }
+
         try {
           const answer = await callLLM({ tier: 'light', messages, task: 'ask' });
           // usedProfile/usedMemory 仅用于验证注入是否生效,不含敏感信息。
@@ -1166,6 +1234,21 @@ Deno.serve(async (req) => {
           );
           const unit = unitRows[0];
           if (!unit) return json({ error: '未找到该单元' }, 404);
+
+          // 计量扣费(§6):生成单元扣 cost_unit_generation,幂等键=unitId。
+          // 付一次可无限重试到成功(失败/重试走 idempotent_replay,不重复扣、不需退款);
+          // 在流式/非流式分支之前扣,余额不足直接回 402 CREDITS_EXHAUSTED,不调 LLM。
+          const genOwner = await fetchSpaceOwner(spaceId);
+          if (genOwner) {
+            const { unit: unitCost } = await fetchCosts();
+            const paid = await spendCredits(genOwner, unitCost, 'unit_generation', unitId);
+            if (!paid?.ok) {
+              return json(
+                { error: 'CREDITS_EXHAUSTED', reason: paid?.reason, balance: paid?.balance, needed: unitCost },
+                402,
+              );
+            }
+          }
 
           const profileStatic = await fetchProfileStatic(spaceId);
           const profileDynamic = await fetchProfileDynamic(spaceId);

@@ -18,3 +18,8 @@ verify_jwt = false
 [functions.delete-account]
 # 账号删除必须是本人:平台先校验 JWT,函数内再 getUser() 二次确认身份(Stage 2 §1)。
 verify_jwt = true
+
+[functions.paddle-webhook]
+# Paddle 服务器回调,不带 Supabase JWT;安全由 Paddle-Signature HMAC 验签保证(Phase3 §5)。
+# 必须关闭 JWT,否则平台层直接 401,Paddle 打不进来。
+verify_jwt = false
