@@ -154,8 +154,7 @@ Deno.serve(async (req) => {
         break;
       }
       case 'transaction.completed': {
-        // 一次性加购(积分包 / 空间包)。空间包依赖 addon_space_bonus 分量,归 Slice 6;
-        // 这里先处理积分包(purchased_balance += ),空间包留到 §11 加列后接。
+        // 一次性加购:积分包 → purchased_balance +=;空间包 → addon_space_bonus +=(均幂等)。
         await handleOneTimePurchase(admin, cfg, data, eventId);
         break;
       }
@@ -324,8 +323,28 @@ async function handleOneTimePurchase(admin: any, cfg: any, data: any, eventId: s
       .eq('user_id', userId);
     if (incErr) throw new Error('加购积分失败: ' + incErr.message);
   } else if (isSpacePack) {
-    // 空间包需要持久的 addon_space_bonus 分量(不能进 member_space_quota——取消会员会被清零)。
-    // 该分量与 generated space_quota 的接线归 Slice 6(§11),这里先登记不落库,避免误写。
-    console.warn('[paddle-webhook] 空间包购买待 Slice 6 接线(addon_space_bonus),event=' + eventId);
+    // 空间包(Slice 6 §11):加到持久分量 addon_space_bonus(取消会员不清零)。
+    // 幂等:先占坑一条 delta=0 的流水(idem_key=event_id)作去重标记;已存在则跳过增量。
+    const { error: ledErr } = await admin.from('credit_ledger').insert({
+      user_id: userId,
+      delta: 0,
+      reason: 'space_pack',
+      idem_key: eventId,
+      balance_after: null,
+    });
+    if (ledErr) {
+      if (String(ledErr.code).includes('23505')) return; // 重放,已加过
+      throw new Error('记 space_pack 流水失败: ' + ledErr.message);
+    }
+    const { data: au } = await admin
+      .from('app_users')
+      .select('addon_space_bonus')
+      .eq('id', userId)
+      .single();
+    const { error: incErr } = await admin
+      .from('app_users')
+      .update({ addon_space_bonus: (au?.addon_space_bonus ?? 0) + cfg.space_pack_amount })
+      .eq('id', userId);
+    if (incErr) throw new Error('加购空间失败: ' + incErr.message);
   }
 }
