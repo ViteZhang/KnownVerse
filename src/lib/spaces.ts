@@ -35,7 +35,7 @@ export async function createSpace(
     .single();
   if (ins.error) {
     const msg = /SPACE_LIMIT_REACHED/.test(ins.error.message)
-      ? '已达内测期空间上限（最多 3 个）。'
+      ? '已达当前可创建的学习空间上限。邀请好友可再解锁。'
       : ins.error.message;
     return { spaceId: null, error: msg };
   }
@@ -110,6 +110,7 @@ export type PathUnit = {
   idx: number;
   title: string;
   status: string;
+  source: string; // 'generated' | 'imported'(§6:用于解锁判定与「导入」徽标)
 };
 export type PhaseWithUnits = {
   id: string;
@@ -154,7 +155,7 @@ export async function fetchSpacePath(spaceId?: string): Promise<SpacePath> {
 
   const un = await supabase
     .from('units')
-    .select('id,idx,title,status,phase_id')
+    .select('id,idx,title,status,phase_id,source')
     .eq('space_id', space.id)
     .order('idx');
   if (un.error) return { space, phases: [], error: un.error.message };
@@ -166,7 +167,13 @@ export async function fetchSpacePath(spaceId?: string): Promise<SpacePath> {
     status: p.status,
     units: (un.data ?? [])
       .filter((u: any) => u.phase_id === p.id)
-      .map((u: any) => ({ id: u.id, idx: u.idx, title: u.title, status: u.status })),
+      .map((u: any) => ({
+        id: u.id,
+        idx: u.idx,
+        title: u.title,
+        status: u.status,
+        source: u.source ?? 'generated',
+      })),
   }));
 
   return { space, phases, error: null };
@@ -180,16 +187,24 @@ export type ComputedPhase = PhaseWithUnits & {
 /**
  * 按单元状态实时算阶段状态:
  * - 全部单元 done → 'done'
- * - 非 done 且之前阶段都 done → 'active'(当前可学)
- * - 之前还有没学完的 → 'locked'
+ * - 导入(目录+内容)阶段:单元全为 imported 且都已带内容(无 not_generated)→ 始终
+ *   'active' 可读,且不参与顺序锁链(用户裁决:导入内容立即可读;只导内容/目录的区分见下)。
+ * - 否则按顺序锁:之前(生成型)阶段都 done → 'active';还有没学完的 → 'locked'。
+ *   注:只导「目录/学习计划」(imported 但 not_generated、无内容)走顺序锁,符合用户规则。
  */
 export function computePhaseStatuses(phases: PhaseWithUnits[]): ComputedPhase[] {
   let priorAllDone = true;
   return phases.map((p) => {
-    const allDone = p.units.length > 0 && p.units.every((u) => u.status === 'done');
+    const hasUnits = p.units.length > 0;
+    const allDone = hasUnits && p.units.every((u) => u.status === 'done');
+    const importedReady =
+      hasUnits &&
+      p.units.every((u) => u.source === 'imported' && u.status !== 'not_generated');
     let computed: 'done' | 'active' | 'locked';
     if (allDone) {
       computed = 'done';
+    } else if (importedReady) {
+      computed = 'active'; // 不动 priorAllDone:导入阶段不锁后续生成阶段
     } else if (priorAllDone) {
       computed = 'active';
       priorAllDone = false;

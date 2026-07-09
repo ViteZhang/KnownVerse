@@ -9,6 +9,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { openLegalLink } from '@/lib/legal';
+
 const C = {
   bg: '#FBFAF8',
   card: '#FFFFFF',
@@ -65,10 +67,18 @@ export function AboutAppView({
 
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>用户协议与隐私政策</Text>
-            <Text style={styles.paragraph}>
-              内测期暂以本说明为准。正式分发前会补充可访问的用户协议与隐私政策链接。
-            </Text>
-            <Text style={styles.warning}>上架前必须准备隐私政策 URL。</Text>
+            <Pressable
+              style={styles.linkRow}
+              onPress={() => openLegalLink('terms')}>
+              <Text style={styles.linkLabel}>用户协议</Text>
+              <Text style={styles.chevron}>›</Text>
+            </Pressable>
+            <Pressable
+              style={[styles.linkRow, styles.linkDivider]}
+              onPress={() => openLegalLink('privacy')}>
+              <Text style={styles.linkLabel}>隐私政策</Text>
+              <Text style={styles.chevron}>›</Text>
+            </Pressable>
           </View>
         </ScrollView>
       </View>
@@ -121,5 +131,13 @@ const styles = StyleSheet.create({
   },
   sectionTitle: { fontSize: 16, fontWeight: '700', color: C.ink },
   paragraph: { fontSize: 14, lineHeight: 23, color: C.inkSoft },
-  warning: { fontSize: 13, lineHeight: 20, color: C.inkFaint },
+  linkRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 12,
+  },
+  linkDivider: { borderTopWidth: 1, borderTopColor: C.line },
+  linkLabel: { fontSize: 15, color: C.ink },
+  chevron: { fontSize: 18, color: C.inkFaint },
 });

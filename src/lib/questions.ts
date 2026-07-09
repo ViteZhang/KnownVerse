@@ -12,7 +12,7 @@ export type SaveQuestionInput = {
   answer: string;
 };
 
-export type SaveResult = { ok: boolean; error: string | null };
+export type SaveResult = { ok: boolean; error: string | null; id?: string | null };
 
 /**
  * 把一条问答写入 questions。
@@ -62,7 +62,7 @@ export async function saveQuestion(input: SaveQuestionInput): Promise<SaveResult
     answer: summarizeForLedger(input.answer),
   });
 
-  return { ok: true, error: null };
+  return { ok: true, error: null, id: (data?.id as string) ?? null };
 }
 
 // ── 提问记录读取（施工 §4）────────────────────────────────────────────

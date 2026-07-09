@@ -35,14 +35,48 @@ const MODELS = {
 type Tier = keyof typeof MODELS;
 type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 
+// ── token 用量日志（Stage1 §9）：每次模型调用返回后 best-effort 写一行 llm_usage。
+// 只 service role 写、你在 Dashboard 看;失败不阻塞主流程(catch 后打日志)。
+function logLlmUsage(meta: {
+  task: string;
+  tier: Tier;
+  usage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | null | undefined;
+  userId?: string | null;
+}): void {
+  const url = Deno.env.get('SUPABASE_URL');
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!url || !key || !meta.usage) return;
+  const row = {
+    user_id: meta.userId ?? null,
+    task: meta.task,
+    tier: meta.tier,
+    model: MODELS[meta.tier],
+    prompt_tokens: meta.usage.prompt_tokens ?? null,
+    completion_tokens: meta.usage.completion_tokens ?? null,
+    total_tokens: meta.usage.total_tokens ?? null,
+  };
+  fetch(`${url}/rest/v1/llm_usage`, {
+    method: 'POST',
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'application/json',
+      Prefer: 'return=minimal',
+    },
+    body: JSON.stringify(row),
+  }).catch((e) => console.error('[llm_usage] 写入失败(忽略):', e));
+}
+
 // ── callLLM 适配层：业务逻辑只调它，不直接碰任何厂商 SDK ──────────────
 async function callLLM(opts: {
   messages: ChatMessage[];
   tier?: Tier;
   json?: boolean; // 需要 JSON 输出时置 true（结构化生成）
   stream?: boolean; // 本步先不流式，留接口
+  task?: string; // 用量归类(Stage1 §9),如 'ask' / 'gen_unit'
+  userId?: string | null; // 用量归属(best-effort)
 }): Promise<string> {
-  const { messages, tier = 'light', json = false } = opts;
+  const { messages, tier = 'light', json = false, task = 'unknown', userId = null } = opts;
 
   const apiKey = Deno.env.get('OPENAI_API_KEY');
   if (!apiKey) {
@@ -78,6 +112,7 @@ async function callLLM(opts: {
   }
 
   const data = await resp.json();
+  logLlmUsage({ task, tier, usage: data?.usage, userId });
   return data?.choices?.[0]?.message?.content ?? '';
 }
 
@@ -86,8 +121,10 @@ async function* streamLLM(opts: {
   messages: ChatMessage[];
   tier?: Tier;
   json?: boolean;
+  task?: string; // 用量归类(Stage1 §9)
+  userId?: string | null;
 }): AsyncGenerator<string> {
-  const { messages, tier = 'light', json = false } = opts;
+  const { messages, tier = 'light', json = false, task = 'unknown', userId = null } = opts;
   const apiKey = Deno.env.get('OPENAI_API_KEY');
   if (!apiKey) throw new Error('缺少 secret OPENAI_API_KEY');
 
@@ -95,6 +132,8 @@ async function* streamLLM(opts: {
     model: MODELS[tier],
     messages,
     stream: true,
+    // 流式也要拿 usage:最后一帧(choices 为空)带 usage 对象(Stage1 §9)。
+    stream_options: { include_usage: true },
     // 同 callLLM：fetch 直调 OpenAI-compatible API 时放顶层字段。
     enable_thinking: false,
   };
@@ -116,6 +155,7 @@ async function* streamLLM(opts: {
   const reader = resp.body.getReader();
   const decoder = new TextDecoder();
   let buf = '';
+  let usage: any = null;
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -126,9 +166,13 @@ async function* streamLLM(opts: {
       buf = buf.slice(nl + 1);
       if (!line.startsWith('data:')) continue;
       const payload = line.slice(5).trim();
-      if (payload === '[DONE]') return;
+      if (payload === '[DONE]') {
+        logLlmUsage({ task, tier, usage, userId });
+        return;
+      }
       try {
         const j = JSON.parse(payload);
+        if (j?.usage) usage = j.usage; // 末帧的累计用量
         const delta = j?.choices?.[0]?.delta?.content;
         if (typeof delta === 'string' && delta) yield delta;
       } catch {
@@ -136,6 +180,7 @@ async function* streamLLM(opts: {
       }
     }
   }
+  logLlmUsage({ task, tier, usage, userId }); // 未收到 [DONE] 也兜底记一次
 }
 
 // 增量块提取器：喂入文本增量，吐出 content 数组里「已闭合」的块对象。
@@ -373,6 +418,58 @@ async function sbCount(query: string): Promise<number> {
   } catch {
     return 0;
   }
+}
+
+// ── 积分计量(Phase 3 §6):调 LLM 前先扣费 ───────────────────────────────
+// service-role 调 RPC。spend_credits 只服务端可调,扣「空间所有者」的积分。
+async function sbRpc(fn: string, args: Record<string, unknown>): Promise<any> {
+  const url = Deno.env.get('SUPABASE_URL');
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!url || !key) return null;
+  const resp = await fetch(`${url}/rest/v1/rpc/${fn}`, {
+    method: 'POST',
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(args),
+  });
+  if (!resp.ok) throw new Error(`rpc ${fn} 失败 ${resp.status}: ${await resp.text()}`);
+  return await resp.json();
+}
+
+// 空间所有者(扣谁的积分)。读不到则 null(mock/非法 spaceId)。
+async function fetchSpaceOwner(spaceId: string): Promise<string | null> {
+  if (!spaceId) return null;
+  const rows = await sbRest(`spaces?select=user_id&id=eq.${spaceId}&limit=1`);
+  return rows?.[0]?.user_id ?? null;
+}
+
+// 扣费单价(单一真源 billing_config;读不到用锁定默认兜底)。
+async function fetchCosts(): Promise<{ unit: number; ask: number }> {
+  const rows = await sbRest(
+    `billing_config?select=cost_unit_generation,cost_ask_ai&id=eq.true&limit=1`,
+  );
+  return {
+    unit: rows?.[0]?.cost_unit_generation ?? 10,
+    ask: rows?.[0]?.cost_ask_ai ?? 1,
+  };
+}
+
+// 扣费:返回 spend_credits 的 jsonb {ok, reason?, balance?}。异常向上抛。
+async function spendCredits(
+  user: string,
+  cost: number,
+  reason: string,
+  idem: string | null,
+): Promise<{ ok: boolean; reason?: string; balance?: number }> {
+  return await sbRpc('spend_credits', {
+    p_user: user,
+    p_cost: cost,
+    p_reason: reason,
+    p_idem: idem,
+  });
 }
 
 // ── 内容模板配置化(施工·第二优先一 §3) ────────────────────────────────
@@ -1090,8 +1187,24 @@ Deno.serve(async (req) => {
           question,
         });
 
+        // 计量扣费(§6):问 AI 扣 cost_ask_ai。付费方=空间所有者;mock/无 spaceId 不扣(手测放行)。
+        // 幂等键用客户端传的 idemKey(同一次提问重试不重复扣;失败重试也免费)。
+        const askOwner = await fetchSpaceOwner(spaceId);
+        if (askOwner) {
+          const { ask: askCost } = await fetchCosts();
+          const askIdem =
+            typeof body?.idemKey === 'string' && body.idemKey ? body.idemKey : null;
+          const paid = await spendCredits(askOwner, askCost, 'ask_ai', askIdem);
+          if (!paid?.ok) {
+            return json(
+              { error: 'CREDITS_EXHAUSTED', reason: paid?.reason, balance: paid?.balance, needed: askCost },
+              402,
+            );
+          }
+        }
+
         try {
-          const answer = await callLLM({ tier: 'light', messages });
+          const answer = await callLLM({ tier: 'light', messages, task: 'ask' });
           // usedProfile/usedMemory 仅用于验证注入是否生效,不含敏感信息。
           return json({
             answer,
@@ -1121,6 +1234,21 @@ Deno.serve(async (req) => {
           );
           const unit = unitRows[0];
           if (!unit) return json({ error: '未找到该单元' }, 404);
+
+          // 计量扣费(§6):生成单元扣 cost_unit_generation,幂等键=unitId。
+          // 付一次可无限重试到成功(失败/重试走 idempotent_replay,不重复扣、不需退款);
+          // 在流式/非流式分支之前扣,余额不足直接回 402 CREDITS_EXHAUSTED,不调 LLM。
+          const genOwner = await fetchSpaceOwner(spaceId);
+          if (genOwner) {
+            const { unit: unitCost } = await fetchCosts();
+            const paid = await spendCredits(genOwner, unitCost, 'unit_generation', unitId);
+            if (!paid?.ok) {
+              return json(
+                { error: 'CREDITS_EXHAUSTED', reason: paid?.reason, balance: paid?.balance, needed: unitCost },
+                402,
+              );
+            }
+          }
 
           const profileStatic = await fetchProfileStatic(spaceId);
           const profileDynamic = await fetchProfileDynamic(spaceId);
@@ -1168,6 +1296,7 @@ Deno.serve(async (req) => {
                     tier: 'strong',
                     json: true,
                     messages,
+                    task: 'gen_unit',
                   })) {
                     for (const b of extract(delta)) {
                       if (
@@ -1200,7 +1329,7 @@ Deno.serve(async (req) => {
           }
 
           // 2b) 非流式：一次性生成（保留为回退）。
-          const raw = await callLLM({ tier: 'strong', json: true, messages });
+          const raw = await callLLM({ tier: 'strong', json: true, messages, task: 'gen_unit' });
 
           // 3) 解析校验块数组。
           const content = parseBlocks(raw);
@@ -1232,7 +1361,7 @@ Deno.serve(async (req) => {
             { role: 'system', content: sysContent },
             ...dialogueMessages(body?.initialInput ?? '', body?.history ?? []),
           ];
-          const raw = await callLLM({ tier: 'light', json: true, messages });
+          const raw = await callLLM({ tier: 'light', json: true, messages, task: 'interview_next', userId: body?.userId ?? null });
           const obj = parseJSONObject(raw);
           const status = obj?.status === 'done' ? 'done' : 'ask';
           return json({ status, question: obj?.question ?? '' });
@@ -1254,7 +1383,7 @@ Deno.serve(async (req) => {
             { role: 'system', content: sysContent },
             ...dialogueMessages(body?.initialInput ?? '', body?.history ?? []),
           ];
-          const raw = await callLLM({ tier: 'strong', json: true, messages });
+          const raw = await callLLM({ tier: 'strong', json: true, messages, task: 'summarize_understanding', userId: body?.userId ?? null });
           const obj = parseJSONObject(raw);
           return json(obj);
         } catch (e) {
@@ -1273,7 +1402,7 @@ Deno.serve(async (req) => {
             { role: 'system', content: EXTRACT_MEMORY_SYSTEM },
             ...dialogueMessages(body?.initialInput ?? '', body?.history ?? []),
           ];
-          const raw = await callLLM({ tier: 'light', json: true, messages });
+          const raw = await callLLM({ tier: 'light', json: true, messages, task: 'extract_user_memory', userId });
           const extracted = parseJSONObject(raw);
           const base = await fetchUserMemoryByUserId(userId);
           const merged = mergeMemory(base, extracted);
@@ -1297,7 +1426,7 @@ Deno.serve(async (req) => {
           const learningType = await fetchLearningType(spaceId);
           const templateBody = await fetchTemplateBody(learningType, 'gen_path');
           const messages = buildGenPathMessages(templateBody, profileStatic, memorySnippet);
-          const raw = await callLLM({ tier: 'strong', json: true, messages });
+          const raw = await callLLM({ tier: 'strong', json: true, messages, task: 'gen_path', userId: body?.userId ?? null });
           const obj = parseJSONObject(raw);
           const phases = Array.isArray(obj?.phases) ? obj.phases : [];
           if (phases.length === 0) throw new Error('phases 为空');
@@ -1351,7 +1480,7 @@ Deno.serve(async (req) => {
             });
             let patch: any = {};
             try {
-              const raw = await callLLM({ tier: 'light', json: true, messages });
+              const raw = await callLLM({ tier: 'light', json: true, messages, task: 'summarize_profile' });
               patch = parseJSONObject(raw);
             } catch (llmErr) {
               // 归纳失败不阻断:计数照常写,事件不置 processed,下次再归纳。

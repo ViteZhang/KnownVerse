@@ -1,10 +1,11 @@
-// 我的页（基础壳,§6.5）：昵称 + 身份 + 设置占位 + 退出登录。
-// 注:邀请相关属 Step 5,本步不放。
+// 我的页（基础壳,§6.5）：昵称 + 身份 + 设置 + 邀请好友(持久邀请码) + 退出登录。
+// 邀请改造见开放验证版 Stage1 §7:持久可复用邀请码 + 双边奖励 + 解锁来源展示。
 import { useEffect, useState } from 'react';
 import {
   Modal,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   View,
@@ -18,7 +19,11 @@ import { AboutMeView } from '@/components/about-me-view';
 import { GeneralSettingsView } from '@/components/general-settings-view';
 import { HelpFeedbackView } from '@/components/help-feedback-view';
 import { signOut } from '@/lib/auth';
-import { fetchMyInvites, InviteCode } from '@/lib/invites';
+import {
+  fetchReferralInfo,
+  INVITE_BONUS_CAP,
+  type ReferralInfo,
+} from '@/lib/referral';
 import { supabase } from '@/lib/supabase';
 
 const C = {
@@ -44,9 +49,8 @@ export function ProfileView({
 }) {
   const insets = useSafeAreaInsets();
   const [email, setEmail] = useState<string>('');
-  const [codes, setCodes] = useState<InviteCode[]>([]);
-  const [remaining, setRemaining] = useState(0);
-  const [copied, setCopied] = useState<string | null>(null);
+  const [info, setInfo] = useState<ReferralInfo | null>(null);
+  const [copied, setCopied] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [generalSettingsOpen, setGeneralSettingsOpen] = useState(false);
   const [aboutAppOpen, setAboutAppOpen] = useState(false);
@@ -57,16 +61,26 @@ export function ProfileView({
     supabase.auth.getSession().then(({ data: { session } }) => {
       setEmail(session?.user?.email ?? '');
     });
-    fetchMyInvites().then((r) => {
-      setCodes(r.codes);
-      setRemaining(r.remaining);
+    fetchReferralInfo().then((r) => {
+      if (!r.error) setInfo(r);
     });
   }, [visible]);
 
+  const shareText = (code: string) =>
+    `我在用「知识宇宙」边学边问,送你一个学习空间。用我的邀请码 ${code} 注册,你和我各解锁 1 个学习空间。`;
+
   const copyCode = async (code: string) => {
     await Clipboard.setStringAsync(code);
-    setCopied(code);
-    setTimeout(() => setCopied((c) => (c === code ? null : c)), 1500);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  const shareCode = async (code: string) => {
+    try {
+      await Share.share({ message: shareText(code) });
+    } catch {
+      // 用户取消分享 / 不支持:静默。
+    }
   };
 
   // 退出登录 → 会话清空,根布局自动回到登录页。
@@ -96,7 +110,7 @@ export function ProfileView({
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.nickname}>{nickname}</Text>
-              <Text style={styles.identity}>内测用户</Text>
+              <Text style={styles.identity}>知识宇宙学习者</Text>
             </View>
           </View>
 
@@ -129,39 +143,53 @@ export function ProfileView({
             })}
           </View>
 
-          {/* 邀请好友（§7.4） */}
+          {/* 邀请好友（§7）：持久可复用邀请码 + 解锁来源 */}
           <View style={styles.inviteCard}>
-            <View style={styles.inviteHeadRow}>
-              <Text style={styles.inviteTitle}>邀请好友</Text>
-              <Text style={styles.inviteRemaining}>剩余 {remaining} 个名额</Text>
-            </View>
-            {codes.length === 0 ? (
-              <Text style={styles.inviteEmpty}>你暂时没有邀请名额。</Text>
-            ) : (
+            <Text style={styles.inviteTitle}>邀请好友</Text>
+            <Text style={styles.inviteHint}>
+              把邀请码发给朋友,每邀请 1 位成功注册,你和 TA 各解锁 1
+              个学习空间(邀请最多再解锁 {INVITE_BONUS_CAP} 个)。
+            </Text>
+
+            {info?.referralCode ? (
               <>
-                <Text style={styles.inviteHint}>每个码限 1 人使用。</Text>
-                {codes.map((c) => {
-                  const used = !!c.used_by || !c.active;
-                  return (
-                    <View key={c.code} style={styles.codeRow}>
-                      <Text style={[styles.codeText, used && styles.codeTextUsed]}>
-                        {c.code}
+                <View style={styles.codeRow}>
+                  <Text style={styles.codeText}>{info.referralCode}</Text>
+                  <View style={styles.codeActions}>
+                    <Pressable
+                      style={styles.copyBtn}
+                      onPress={() => copyCode(info.referralCode!)}>
+                      <Text style={styles.copyText}>
+                        {copied ? '已复制' : '复制'}
                       </Text>
-                      {used ? (
-                        <Text style={styles.codeUsed}>已被激活</Text>
-                      ) : (
-                        <Pressable
-                          style={styles.copyBtn}
-                          onPress={() => copyCode(c.code)}>
-                          <Text style={styles.copyText}>
-                            {copied === c.code ? '已复制' : '复制'}
-                          </Text>
-                        </Pressable>
-                      )}
-                    </View>
-                  );
-                })}
+                    </Pressable>
+                    <Pressable
+                      style={styles.shareBtn}
+                      onPress={() => shareCode(info.referralCode!)}>
+                      <Text style={styles.shareText}>分享</Text>
+                    </Pressable>
+                  </View>
+                </View>
+
+                <View style={styles.statRow}>
+                  <Stat label="已成功邀请" value={`${info.invitedCount} 人`} />
+                  <Stat label="已解锁空间" value={`${info.spaceQuota} 个`} />
+                  <Stat
+                    label="邀请还能解锁"
+                    value={`${Math.max(0, INVITE_BONUS_CAP - info.inviteSpaceBonus)} 个`}
+                  />
+                </View>
+
+                <Text style={styles.sourceLine}>
+                  来源:基础 {info.baseQuota}
+                  {info.referralBonus > 0 ? ` · 被邀请 +${info.referralBonus}` : ''}
+                  {info.inviteSpaceBonus > 0
+                    ? ` · 邀请他人 +${info.inviteSpaceBonus}`
+                    : ''}
+                </Text>
               </>
+            ) : (
+              <Text style={styles.inviteEmpty}>邀请码加载中…</Text>
             )}
           </View>
 
@@ -182,6 +210,15 @@ export function ProfileView({
         />
       </View>
     </Modal>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.stat}>
+      <Text style={styles.statValue}>{value}</Text>
+      <Text style={styles.statLabel}>{label}</Text>
+    </View>
   );
 }
 
@@ -245,14 +282,8 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 10,
   },
-  inviteHeadRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
   inviteTitle: { fontSize: 16, fontWeight: '700', color: C.ink },
-  inviteRemaining: { fontSize: 13, color: C.accent, fontWeight: '600' },
-  inviteHint: { fontSize: 12, color: C.inkFaint },
+  inviteHint: { fontSize: 12, lineHeight: 18, color: C.inkFaint },
   inviteEmpty: { fontSize: 14, color: C.inkSoft },
   codeRow: {
     flexDirection: 'row',
@@ -260,17 +291,16 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     backgroundColor: C.accentSoft,
     borderRadius: 10,
-    paddingVertical: 10,
+    paddingVertical: 12,
     paddingHorizontal: 12,
   },
   codeText: {
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: 18,
+    fontWeight: '800',
     color: C.ink,
-    letterSpacing: 1,
+    letterSpacing: 2,
   },
-  codeTextUsed: { color: C.inkFaint, textDecorationLine: 'line-through' },
-  codeUsed: { fontSize: 12, color: C.inkFaint },
+  codeActions: { flexDirection: 'row', gap: 8 },
   copyBtn: {
     backgroundColor: C.accent,
     borderRadius: 8,
@@ -278,6 +308,25 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   copyText: { fontSize: 13, color: '#fff', fontWeight: '700' },
+  shareBtn: {
+    borderWidth: 1,
+    borderColor: C.accent,
+    borderRadius: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 14,
+  },
+  shareText: { fontSize: 13, color: C.accent, fontWeight: '700' },
+  statRow: { flexDirection: 'row', gap: 10, marginTop: 2 },
+  stat: {
+    flex: 1,
+    backgroundColor: C.accentSoft,
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  statValue: { fontSize: 16, fontWeight: '800', color: C.ink },
+  statLabel: { fontSize: 11, color: C.inkSoft, marginTop: 3 },
+  sourceLine: { fontSize: 12, color: C.inkFaint, marginTop: 2 },
   signOutBtn: {
     borderWidth: 1,
     borderColor: C.line,

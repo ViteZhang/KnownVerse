@@ -12,6 +12,7 @@ import {
 import Markdown from 'react-native-markdown-display';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ReportSheet } from '@/components/report-sheet';
 import { ensureTestSession } from '@/lib/auth';
 import { fetchQuestions, QuestionRecord } from '@/lib/questions';
 
@@ -52,6 +53,8 @@ export function RecordsView({
   const [loading, setLoading] = useState(true);
   const [rows, setRows] = useState<QuestionRecord[]>([]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  // 举报弹层:被举报回答的 questions.id(null=未打开)。
+  const [reportId, setReportId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!spaceId) return;
@@ -115,6 +118,12 @@ export function RecordsView({
                         </Text>
                       </View>
                       <Markdown style={mdStyles}>{r.answer}</Markdown>
+                      <Pressable
+                        hitSlop={8}
+                        style={styles.reportBtn}
+                        onPress={() => setReportId(r.id)}>
+                        <Text style={styles.reportText}>举报这条回答</Text>
+                      </Pressable>
                     </View>
                   )}
                 </Pressable>
@@ -122,6 +131,12 @@ export function RecordsView({
             })}
           </ScrollView>
         )}
+
+        <ReportSheet
+          visible={reportId !== null}
+          questionId={reportId}
+          onClose={() => setReportId(null)}
+        />
       </View>
     </Modal>
   );
@@ -167,4 +182,6 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   quoteText: { fontSize: 14, lineHeight: 22, color: C.inkSoft },
+  reportBtn: { alignSelf: 'flex-start', marginTop: 8, paddingVertical: 4 },
+  reportText: { fontSize: 12.5, color: C.inkFaint, fontWeight: '600' },
 });

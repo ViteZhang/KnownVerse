@@ -16,6 +16,11 @@ import { PathView } from '@/components/path-view';
 import { ProfileView } from '@/components/profile-view';
 import { ensureTestSession } from '@/lib/auth';
 import { setCurrentUnitId } from '@/lib/current-unit';
+import {
+  applyPendingReferral,
+  DEFAULT_QUOTA,
+  fetchReferralInfo,
+} from '@/lib/referral';
 import { fetchSpacesOverview, SpaceCard } from '@/lib/spaces';
 
 const C = {
@@ -29,8 +34,6 @@ const C = {
   accentSoft: '#FBF6EC',
   track: '#ECE6DB',
 } as const;
-
-const SPACE_LIMIT = 3; // 内测期每人最多 3 个空间（《内测准入》§3）
 
 const TYPE_LABEL: Record<string, string> = {
   knowledge_career: '知识职业型',
@@ -49,19 +52,33 @@ export default function HomeScreen() {
   const [pathSpaceId, setPathSpaceId] = useState<string | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [limitOpen, setLimitOpen] = useState(false);
+  // 当前有效额度(读 app_users.space_quota,§2);默认兜底基础额度。
+  const [quota, setQuota] = useState(DEFAULT_QUOTA);
+  // 邀请码应用成功的轻提示(§6.2),3s 自动消失。
+  const [toast, setToast] = useState<string | null>(null);
 
   // 新建空间前先查上限(客户端体验;服务端触发器是真拦截)。
   const tryNewSpace = () => {
-    if (spaces.length >= SPACE_LIMIT) setLimitOpen(true);
+    if (spaces.length >= quota) setLimitOpen(true);
     else setFlowOpen(true);
   };
 
   const reload = useCallback(async () => {
     setLoading(true);
     await ensureTestSession();
-    const res = await fetchSpacesOverview();
+    // 登录后应用暂存的邀请码一次(§6.2)。幂等;成功才轻提示,无效/已邀过静默。
+    const applied = await applyPendingReferral();
+    const [res, info] = await Promise.all([
+      fetchSpacesOverview(),
+      fetchReferralInfo(),
+    ]);
     setSpaces(res.spaces);
+    if (!info.error) setQuota(info.spaceQuota);
     setLoading(false);
+    if (applied?.applied) {
+      setToast('已为你和邀请人各解锁 1 个学习空间');
+      setTimeout(() => setToast(null), 3000);
+    }
   }, []);
 
   // 进入/回到首页都刷新(标记学完后进度能更新)。
@@ -78,8 +95,8 @@ export default function HomeScreen() {
     setPathOpen(true);
   };
 
-  const openUnitFromPath = (unitId: string) => {
-    setCurrentUnitId(unitId);
+  const openUnitFromPath = (unitId: string, anchor: string | null = null) => {
+    setCurrentUnitId(unitId, anchor);
     setPathOpen(false);
     setTimeout(() => router.push('/unit'), 200);
   };
@@ -191,13 +208,19 @@ export default function HomeScreen() {
         onOpenUnit={openUnitFromPath}
       />
       <ProfileView visible={profileOpen} onClose={() => setProfileOpen(false)} />
+      {/* 邀请码应用成功轻提示（§6.2） */}
+      {toast && (
+        <View style={styles.toast} pointerEvents="none">
+          <Text style={styles.toastText}>{toast}</Text>
+        </View>
+      )}
       {/* 空间上限提示（§7.5） */}
       <Modal visible={limitOpen} transparent animationType="fade">
         <View style={styles.limitBackdrop}>
           <View style={styles.limitCard}>
-            <Text style={styles.limitTitle}>内测期最多 3 个空间</Text>
+            <Text style={styles.limitTitle}>空间已用满</Text>
             <Text style={styles.limitText}>
-              先专注当下的;正式版会放开。想换方向?可以先删掉一个空间。
+              你已用满当前可创建的 {quota} 个学习空间。邀请好友可再解锁,后续也会有会员解锁更多。想换方向?可先归档或删掉一个。
             </Text>
             <Pressable
               style={styles.limitBtn}
@@ -341,4 +364,16 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   limitBtnText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  toast: {
+    position: 'absolute',
+    left: 24,
+    right: 24,
+    bottom: 48,
+    backgroundColor: 'rgba(28,31,38,0.94)',
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+  },
+  toastText: { color: '#fff', fontSize: 14, fontWeight: '600' },
 });

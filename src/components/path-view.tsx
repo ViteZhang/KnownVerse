@@ -14,6 +14,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ensureTestSession } from '@/lib/auth';
 import {
+  importFilesToSpace,
+  ImportResult,
+  PickedFile,
+  pickImportFiles,
+} from '@/lib/import';
+import { fetchReadingProgress } from '@/lib/reading-progress';
+import {
   computePhaseStatuses,
   deleteSpace,
   fetchSpacePath,
@@ -52,13 +59,27 @@ export function PathView({
   visible: boolean;
   spaceId: string | null;
   onClose: () => void;
-  onOpenUnit: (unitId: string) => void;
+  onOpenUnit: (unitId: string, anchor?: string | null) => void;
 }) {
   const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
   const [path, setPath] = useState<SpacePath | null>(null);
+  // 断点续学：上次读到的单元 + 单元内位置（读服务端 reading_progress）。
+  const [resume, setResume] = useState<{
+    unitId: string;
+    anchor: string | null;
+    title: string;
+  } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+
+  // 空间设置菜单 + 导入流程。
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [picked, setPicked] = useState<PickedFile[]>([]);
+  const [importing, setImporting] = useState(false);
+  const [importErr, setImportErr] = useState<string | null>(null);
+  const [importResult, setImportResult] = useState<ImportResult | null>(null);
 
   const doDelete = async () => {
     if (!path?.space || deleting) return;
@@ -79,8 +100,59 @@ export function PathView({
     await ensureTestSession();
     const res = await fetchSpacePath(spaceId ?? undefined);
     setPath(res);
+    // 断点续学：读该空间的最近阅读位置，解析出单元标题用于「继续学习」按钮。
+    const sid = res.space?.id;
+    if (sid) {
+      const prog = await fetchReadingProgress(sid);
+      const unit = prog
+        ? res.phases.flatMap((p) => p.units).find((u) => u.id === prog.unit_id)
+        : null;
+      setResume(
+        prog && unit
+          ? { unitId: prog.unit_id, anchor: prog.anchor, title: unit.title }
+          : null,
+      );
+    } else {
+      setResume(null);
+    }
     setLoading(false);
   }, [spaceId]);
+
+  // ── 导入内容(§2)────────────────────────────────────────────────────
+  const openImport = () => {
+    setMenuOpen(false);
+    setPicked([]);
+    setImportErr(null);
+    setImportResult(null);
+    setImportOpen(true);
+  };
+
+  const doPick = async () => {
+    setImportErr(null);
+    setImportResult(null);
+    const r = await pickImportFiles();
+    if (r.canceled) return;
+    if (r.error) {
+      setImportErr(r.error);
+      return;
+    }
+    setPicked(r.files ?? []);
+  };
+
+  const doImport = async () => {
+    if (!path?.space || picked.length === 0 || importing) return;
+    setImporting(true);
+    setImportErr(null);
+    const res = await importFilesToSpace(path.space.id, picked);
+    setImporting(false);
+    if (!res.ok && res.error) {
+      setImportErr(res.error);
+      return;
+    }
+    setImportResult(res);
+    setPicked([]);
+    void load(); // 刷新路径,新「导入内容」阶段即时可见可进
+  };
 
   useEffect(() => {
     if (visible) void Promise.resolve().then(load);
@@ -99,7 +171,7 @@ export function PathView({
           </Text>
           <View style={styles.topActions}>
             {path?.space && (
-              <Pressable onPress={() => setConfirmDelete(true)} hitSlop={10}>
+              <Pressable onPress={() => setMenuOpen(true)} hitSlop={10}>
                 <Text style={styles.more}>⋯</Text>
               </Pressable>
             )}
@@ -130,6 +202,20 @@ export function PathView({
               styles.list,
               { paddingBottom: insets.bottom + 24 },
             ]}>
+            {resume && (
+              <Pressable
+                style={({ pressed }) => [
+                  styles.resumeCard,
+                  pressed && styles.resumeCardPressed,
+                ]}
+                onPress={() => onOpenUnit(resume.unitId, resume.anchor)}>
+                <Text style={styles.resumeLabel}>继续学习</Text>
+                <Text style={styles.resumeTitle} numberOfLines={2}>
+                  {resume.title}
+                </Text>
+                <Text style={styles.resumeGo}>回到上次进度 →</Text>
+              </Pressable>
+            )}
             {computePhaseStatuses(path.phases).map((p) => {
               const locked = p.computed === 'locked';
               return (
@@ -183,6 +269,118 @@ export function PathView({
             })}
           </ScrollView>
         )}
+
+        {/* 空间设置菜单(§2:导入内容 / 删除空间) */}
+        <Modal visible={menuOpen} transparent animationType="fade">
+          <Pressable style={styles.menuBackdrop} onPress={() => setMenuOpen(false)}>
+            <View style={[styles.menuSheet, { paddingBottom: insets.bottom + 8 }]}>
+              <Pressable
+                style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}
+                onPress={openImport}>
+                <Text style={styles.menuItemText}>导入内容</Text>
+                <Text style={styles.menuItemSub}>把已有的 md / txt / docx 逐字导入</Text>
+              </Pressable>
+              <View style={styles.menuDivider} />
+              <Pressable
+                style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}
+                onPress={() => {
+                  setMenuOpen(false);
+                  setConfirmDelete(true);
+                }}>
+                <Text style={[styles.menuItemText, styles.menuItemDanger]}>删除空间</Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Modal>
+
+        {/* 导入内容流程(§2 选文件 → 上传 → 落库) */}
+        <Modal visible={importOpen} transparent animationType="slide">
+          <View style={styles.confirmBackdrop}>
+            <View style={styles.importCard}>
+              <Text style={styles.confirmTitle}>导入内容</Text>
+
+              {importResult ? (
+                // 成功态:汇报落库结果 + 跳过项。
+                <View style={{ gap: 8 }}>
+                  <Text style={styles.importDone}>
+                    ✓ 已导入 {importResult.createdUnits ?? 0} 个单元
+                    {importResult.createdPhases
+                      ? `(新增「导入内容」阶段)`
+                      : ''}
+                    。
+                  </Text>
+                  {importResult.skipped && importResult.skipped.length > 0 && (
+                    <View style={styles.skippedBox}>
+                      <Text style={styles.skippedTitle}>以下文件被跳过:</Text>
+                      {importResult.skipped.map((s, i) => (
+                        <Text key={i} style={styles.skippedItem}>
+                          ・{s.filename} —— {s.reason}
+                        </Text>
+                      ))}
+                    </View>
+                  )}
+                  <Pressable
+                    style={styles.primaryBtn}
+                    onPress={() => setImportOpen(false)}>
+                    <Text style={styles.primaryBtnText}>完成</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <View style={{ gap: 12 }}>
+                  <Text style={styles.confirmText}>
+                    选择已有的 md / txt / docx 文件,内容会逐字导入为可阅读、可「选词问 AI」的单元——不重新生成、不改写。
+                  </Text>
+
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.pickBtn,
+                      pressed && styles.unitRowPressed,
+                    ]}
+                    disabled={importing}
+                    onPress={doPick}>
+                    <Text style={styles.pickBtnText}>
+                      {picked.length > 0 ? '重新选择文件' : '选择文件'}
+                    </Text>
+                  </Pressable>
+
+                  {picked.length > 0 && (
+                    <View style={styles.pickedBox}>
+                      {picked.map((f) => (
+                        <Text key={f.tempId} style={styles.pickedItem} numberOfLines={1}>
+                          ・{f.filename}
+                        </Text>
+                      ))}
+                    </View>
+                  )}
+
+                  {importErr && <Text style={styles.importErr}>{importErr}</Text>}
+
+                  <Pressable
+                    style={[
+                      styles.primaryBtn,
+                      (picked.length === 0 || importing) && styles.btnDisabled,
+                    ]}
+                    disabled={picked.length === 0 || importing}
+                    onPress={doImport}>
+                    {importing ? (
+                      <ActivityIndicator color="#fff" />
+                    ) : (
+                      <Text style={styles.primaryBtnText}>
+                        {picked.length > 0 ? `导入 ${picked.length} 个文件` : '导入'}
+                      </Text>
+                    )}
+                  </Pressable>
+                  <Pressable
+                    style={styles.cancelBtn}
+                    disabled={importing}
+                    onPress={() => setImportOpen(false)}>
+                    <Text style={styles.cancelBtnText}>取消</Text>
+                  </Pressable>
+                </View>
+              )}
+            </View>
+          </View>
+        </Modal>
 
         {/* 删除空间二次确认（迭代 §7） */}
         <Modal visible={confirmDelete} transparent animationType="fade">
@@ -246,6 +444,70 @@ const styles = StyleSheet.create({
   },
   confirmTitle: { fontSize: 18, fontWeight: '700', color: C.ink },
   confirmText: { fontSize: 14, lineHeight: 21, color: C.inkSoft },
+  // 设置菜单(底部弹出)
+  menuBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    justifyContent: 'flex-end',
+  },
+  menuSheet: {
+    backgroundColor: C.card,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    paddingHorizontal: 8,
+    paddingTop: 8,
+  },
+  menuItem: { paddingVertical: 14, paddingHorizontal: 16, borderRadius: 12, gap: 3 },
+  menuItemPressed: { backgroundColor: C.accentSoft },
+  menuItemText: { fontSize: 16, fontWeight: '600', color: C.ink },
+  menuItemSub: { fontSize: 12.5, color: C.inkFaint },
+  menuItemDanger: { color: '#B23B3B' },
+  menuDivider: { height: 1, backgroundColor: C.line, marginHorizontal: 16 },
+  // 导入流程
+  importCard: {
+    backgroundColor: C.bg,
+    borderRadius: 18,
+    padding: 22,
+    gap: 12,
+    maxWidth: 420,
+    width: '100%',
+  },
+  pickBtn: {
+    borderWidth: 1.5,
+    borderColor: C.accent,
+    borderStyle: 'dashed',
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  pickBtnText: { color: C.accent, fontSize: 15, fontWeight: '600' },
+  pickedBox: {
+    backgroundColor: C.accentSoft,
+    borderRadius: 10,
+    padding: 12,
+    gap: 4,
+  },
+  pickedItem: { fontSize: 13.5, color: C.inkSoft },
+  importErr: { fontSize: 13, color: '#B23B3B', lineHeight: 19 },
+  importDone: { fontSize: 15, color: '#2E7D32', fontWeight: '600', lineHeight: 22 },
+  skippedBox: {
+    backgroundColor: '#FBF3E8',
+    borderRadius: 10,
+    padding: 12,
+    gap: 3,
+  },
+  skippedTitle: { fontSize: 13, fontWeight: '600', color: C.accent },
+  skippedItem: { fontSize: 12.5, color: C.inkSoft, lineHeight: 18 },
+  primaryBtn: {
+    backgroundColor: C.accent,
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+    marginTop: 2,
+    minHeight: 46,
+    justifyContent: 'center',
+  },
+  primaryBtnText: { color: '#fff', fontSize: 15, fontWeight: '700' },
   deleteBtn: {
     backgroundColor: '#B23B3B',
     borderRadius: 12,
@@ -272,6 +534,23 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   list: { padding: 16, gap: 18, maxWidth: 760, width: '100%', alignSelf: 'center' },
+  // 「继续学习」卡片（对齐网页端黑底 resume-hero）
+  resumeCard: {
+    backgroundColor: C.ink,
+    borderRadius: 16,
+    padding: 16,
+    gap: 8,
+  },
+  resumeCardPressed: { opacity: 0.9 },
+  resumeLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.8,
+    color: 'rgba(255,255,255,0.6)',
+    textTransform: 'uppercase',
+  },
+  resumeTitle: { fontSize: 16, fontWeight: '600', color: '#fff', lineHeight: 22 },
+  resumeGo: { fontSize: 13, fontWeight: '600', color: C.accent, marginTop: 2 },
   phase: { gap: 8 },
   phaseHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   phaseTitle: { fontSize: 16, fontWeight: '700', color: C.ink },
