@@ -68,6 +68,7 @@ export type ApplyReferralResult = {
     | 'invalid_code'
     | 'self_referral'
     | 'rpc_error';
+  credits?: number; // 纯积分制:双边各得的积分(apply_referral 返回)
 };
 
 /** 应用邀请码(登录后调一次,§6.2)。服务端做全部校验与写入;客户端只传码。 */

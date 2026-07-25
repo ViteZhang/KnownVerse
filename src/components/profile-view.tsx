@@ -19,11 +19,8 @@ import { AboutMeView } from '@/components/about-me-view';
 import { GeneralSettingsView } from '@/components/general-settings-view';
 import { HelpFeedbackView } from '@/components/help-feedback-view';
 import { signOut } from '@/lib/auth';
-import {
-  fetchReferralInfo,
-  INVITE_BONUS_CAP,
-  type ReferralInfo,
-} from '@/lib/referral';
+import { fetchPublicCosts } from '@/lib/credits';
+import { fetchReferralInfo, type ReferralInfo } from '@/lib/referral';
 import { supabase } from '@/lib/supabase';
 
 const C = {
@@ -50,6 +47,7 @@ export function ProfileView({
   const insets = useSafeAreaInsets();
   const [email, setEmail] = useState<string>('');
   const [info, setInfo] = useState<ReferralInfo | null>(null);
+  const [refCredits, setRefCredits] = useState(50); // 邀请奖励(积分),取自 billing_config
   const [copied, setCopied] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [generalSettingsOpen, setGeneralSettingsOpen] = useState(false);
@@ -64,10 +62,11 @@ export function ProfileView({
     fetchReferralInfo().then((r) => {
       if (!r.error) setInfo(r);
     });
+    fetchPublicCosts().then((c) => setRefCredits(c.referral_credits));
   }, [visible]);
 
   const shareText = (code: string) =>
-    `我在用「知识宇宙」边学边问,送你一个学习空间。用我的邀请码 ${code} 注册,你和我各解锁 1 个学习空间。`;
+    `我在用「知识宇宙」边学边问。用我的邀请码 ${code} 注册,你和我各得 ${refCredits} 积分。`;
 
   const copyCode = async (code: string) => {
     await Clipboard.setStringAsync(code);
@@ -143,12 +142,11 @@ export function ProfileView({
             })}
           </View>
 
-          {/* 邀请好友（§7）：持久可复用邀请码 + 解锁来源 */}
+          {/* 邀请好友（§7,纯积分制）：持久可复用邀请码 + 双边送积分 */}
           <View style={styles.inviteCard}>
             <Text style={styles.inviteTitle}>邀请好友</Text>
             <Text style={styles.inviteHint}>
-              把邀请码发给朋友,每邀请 1 位成功注册,你和 TA 各解锁 1
-              个学习空间(邀请最多再解锁 {INVITE_BONUS_CAP} 个)。
+              把邀请码发给朋友,每邀请 1 位成功注册,你和 TA 各得 {refCredits} 积分。
             </Text>
 
             {info?.referralCode ? (
@@ -173,19 +171,9 @@ export function ProfileView({
 
                 <View style={styles.statRow}>
                   <Stat label="已成功邀请" value={`${info.invitedCount} 人`} />
-                  <Stat label="已解锁空间" value={`${info.spaceQuota} 个`} />
-                  <Stat
-                    label="邀请还能解锁"
-                    value={`${Math.max(0, INVITE_BONUS_CAP - info.inviteSpaceBonus)} 个`}
-                  />
                 </View>
-
                 <Text style={styles.sourceLine}>
-                  来源:基础 {info.baseQuota}
-                  {info.referralBonus > 0 ? ` · 被邀请 +${info.referralBonus}` : ''}
-                  {info.inviteSpaceBonus > 0
-                    ? ` · 邀请他人 +${info.inviteSpaceBonus}`
-                    : ''}
+                  邀请奖励已进你的积分,可在首页积分芯片 →「积分」里查看流水。
                 </Text>
               </>
             ) : (

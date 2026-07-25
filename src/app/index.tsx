@@ -2,7 +2,6 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,16 +10,15 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { CheckinCard, CreditChip } from '@/components/credit-bar';
+import { CreditsView } from '@/components/credits-view';
 import { NewSpaceFlow } from '@/components/new-space-flow';
 import { PathView } from '@/components/path-view';
 import { ProfileView } from '@/components/profile-view';
 import { ensureTestSession } from '@/lib/auth';
+import { getCreditStatus, type CreditStatus } from '@/lib/credits';
 import { setCurrentUnitId } from '@/lib/current-unit';
-import {
-  applyPendingReferral,
-  DEFAULT_QUOTA,
-  fetchReferralInfo,
-} from '@/lib/referral';
+import { applyPendingReferral } from '@/lib/referral';
 import { fetchSpacesOverview, SpaceCard } from '@/lib/spaces';
 
 const C = {
@@ -51,35 +49,35 @@ export default function HomeScreen() {
   const [pathOpen, setPathOpen] = useState(false);
   const [pathSpaceId, setPathSpaceId] = useState<string | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [limitOpen, setLimitOpen] = useState(false);
-  // 当前有效额度(读 app_users.space_quota,§2);默认兜底基础额度。
-  const [quota, setQuota] = useState(DEFAULT_QUOTA);
+  const [creditsOpen, setCreditsOpen] = useState(false);
+  // 积分余额(§8①):余额芯片 + 签到卡共用。
+  const [credits, setCredits] = useState<CreditStatus | null>(null);
   // 邀请码应用成功的轻提示(§6.2),3s 自动消失。
   const [toast, setToast] = useState<string | null>(null);
 
-  // 新建空间前先查上限(客户端体验;服务端触发器是真拦截)。
-  const tryNewSpace = () => {
-    if (spaces.length >= quota) setLimitOpen(true);
-    else setFlowOpen(true);
-  };
+  // 纯积分制:建空间由积分承担(访谈开始前扣 50),不再按空间额度前置拦。
+  // 硬上限(space_hard_cap,防滥用)由服务端触发器兜底;客户端直接进流程,
+  // 由扣费确认页处理积分不足。
+  const tryNewSpace = () => setFlowOpen(true);
+
+  const reloadCredits = useCallback(() => {
+    getCreditStatus().then(setCredits);
+  }, []);
 
   const reload = useCallback(async () => {
     setLoading(true);
     await ensureTestSession();
     // 登录后应用暂存的邀请码一次(§6.2)。幂等;成功才轻提示,无效/已邀过静默。
     const applied = await applyPendingReferral();
-    const [res, info] = await Promise.all([
-      fetchSpacesOverview(),
-      fetchReferralInfo(),
-    ]);
+    const [res] = await Promise.all([fetchSpacesOverview(), reloadCredits()]);
     setSpaces(res.spaces);
-    if (!info.error) setQuota(info.spaceQuota);
     setLoading(false);
     if (applied?.applied) {
-      setToast('已为你和邀请人各解锁 1 个学习空间');
+      reloadCredits();
+      setToast(`已为你和邀请人各 +${applied.credits ?? 50} 积分`);
       setTimeout(() => setToast(null), 3000);
     }
-  }, []);
+  }, [reloadCredits]);
 
   // 进入/回到首页都刷新(标记学完后进度能更新)。
   useFocusEffect(
@@ -109,13 +107,22 @@ export default function HomeScreen() {
           <Text style={styles.wordmark}>知识宇宙</Text>
           <Text style={styles.greeting}>继续你的学习</Text>
         </View>
-        <Pressable
-          style={styles.avatar}
-          hitSlop={8}
-          onPress={() => setProfileOpen(true)}>
-          <Text style={styles.avatarText}>我</Text>
-        </Pressable>
+        <View style={styles.topRight}>
+          <CreditChip credits={credits} onPress={() => setCreditsOpen(true)} />
+          <Pressable
+            style={styles.avatar}
+            hitSlop={8}
+            onPress={() => setProfileOpen(true)}>
+            <Text style={styles.avatarText}>我</Text>
+          </Pressable>
+        </View>
       </View>
+
+      {credits && (
+        <View style={styles.checkinWrap}>
+          <CheckinCard credits={credits} onClaimed={reloadCredits} />
+        </View>
+      )}
 
       {loading ? (
         <View style={styles.center}>
@@ -182,7 +189,12 @@ export default function HomeScreen() {
             style={({ pressed }) => [styles.newSpaceBtn, pressed && styles.pressed]}
             onPress={tryNewSpace}>
             <Text style={styles.newSpaceText}>＋ 新建学习空间</Text>
+            <Text style={styles.newSpaceCost}>−50 积分</Text>
           </Pressable>
+
+          <Text style={styles.costHint}>
+            积分只花在建空间 50 · 生成单元 10 · 问 AI 1;阅读、提问记录不花积分。
+          </Text>
         </ScrollView>
       )}
 
@@ -208,28 +220,19 @@ export default function HomeScreen() {
         onOpenUnit={openUnitFromPath}
       />
       <ProfileView visible={profileOpen} onClose={() => setProfileOpen(false)} />
+      <CreditsView
+        visible={creditsOpen}
+        onClose={() => {
+          setCreditsOpen(false);
+          reloadCredits();
+        }}
+      />
       {/* 邀请码应用成功轻提示（§6.2） */}
       {toast && (
         <View style={styles.toast} pointerEvents="none">
           <Text style={styles.toastText}>{toast}</Text>
         </View>
       )}
-      {/* 空间上限提示（§7.5） */}
-      <Modal visible={limitOpen} transparent animationType="fade">
-        <View style={styles.limitBackdrop}>
-          <View style={styles.limitCard}>
-            <Text style={styles.limitTitle}>空间已用满</Text>
-            <Text style={styles.limitText}>
-              你已用满当前可创建的 {quota} 个学习空间。邀请好友可再解锁,后续也会有会员解锁更多。想换方向?可先归档或删掉一个。
-            </Text>
-            <Pressable
-              style={styles.limitBtn}
-              onPress={() => setLimitOpen(false)}>
-              <Text style={styles.limitBtnText}>知道了</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }
@@ -245,6 +248,8 @@ const styles = StyleSheet.create({
   },
   wordmark: { fontSize: 22, fontWeight: '800', color: C.ink, letterSpacing: 1 },
   greeting: { fontSize: 13, color: C.inkSoft, marginTop: 2 },
+  topRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  checkinWrap: { paddingHorizontal: 18, paddingBottom: 6 },
   avatar: {
     width: 40,
     height: 40,
@@ -338,6 +343,24 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   newSpaceText: { color: C.accent, fontSize: 15, fontWeight: '700' },
+  newSpaceCost: {
+    color: C.accent,
+    fontSize: 11,
+    fontWeight: '700',
+    backgroundColor: C.accentSoft,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    marginTop: 6,
+    overflow: 'hidden',
+  },
+  costHint: {
+    fontSize: 12,
+    color: C.inkFaint,
+    lineHeight: 18,
+    marginTop: 4,
+    textAlign: 'center',
+  },
 
   limitBackdrop: {
     flex: 1,

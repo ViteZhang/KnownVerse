@@ -1,7 +1,7 @@
 // 新建学习空间流程（Step 3 §6.2）：单输入 → 自适应访谈追问。
 // 本步范围：到「访谈完成」为止；理解确认页 / 生成路径在后续切片接入。
 // 访谈对话只放内存（施工 §3：本步不落库）。
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -23,7 +23,12 @@ import {
   InterviewTurn,
   summarizeUnderstanding,
 } from '@/lib/ai';
+import { fetchPublicCosts, getCreditStatus, spendSpaceCreation } from '@/lib/credits';
 import { createSpace, persistPath } from '@/lib/spaces';
+
+// 生成一次性 idem(整个建空间草稿共用,重试不重扣)。RN 无 crypto.randomUUID 兜底。
+const newIdem = () =>
+  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 const C = {
   bg: '#FBFAF8',
@@ -79,6 +84,22 @@ export function NewSpaceFlow({
   const [asking, setAsking] = useState(false);
   const [closing, setClosing] = useState('');
   const [error, setError] = useState<string | null>(null);
+
+  // 建空间扣费(《终版》§5.3、§8②):访谈开始前扣 50,须前置讲清、余额不足直接拦。
+  const [cost, setCost] = useState(50);
+  const [balance, setBalance] = useState<number | null>(null);
+  const [charging, setCharging] = useState(false);
+  const draftIdem = useRef<string>(newIdem());
+
+  // 每次打开:拉当前余额 + 建空间成本(单一真源 billing_config)。
+  useEffect(() => {
+    if (!visible) return;
+    draftIdem.current = newIdem();
+    fetchPublicCosts().then((c) => setCost(c.cost_space_creation));
+    getCreditStatus().then((s) => setBalance(s?.balance ?? 0));
+  }, [visible]);
+
+  const insufficient = balance != null && balance < cost;
 
   // 理解确认页（§6.3）：可编辑字段 + 推断（只读展示）。
   const [spaceName, setSpaceName] = useState('');
@@ -242,9 +263,23 @@ export function NewSpaceFlow({
     [doSummarize],
   );
 
-  const startInterview = () => {
+  // 确认并开始访谈:先在服务端扣 50(§5.3),成功才进访谈;不足则不进入。
+  const startInterview = async () => {
     const input = initialInput.trim();
-    if (!input) return;
+    if (!input || charging || insufficient) return;
+    setError(null);
+    setCharging(true);
+    const paid = await spendSpaceCreation(draftIdem.current);
+    setCharging(false);
+    if (!paid.ok) {
+      if (paid.reason === 'insufficient_credits') {
+        setBalance(paid.balance ?? balance ?? 0);
+        setError('积分不足,先去签到或兑换激活码再来。');
+      } else {
+        setError('扣费失败,请稍后再试。');
+      }
+      return;
+    }
     setStep('interview');
     void runTurn(input, []);
     scrollToEnd();
@@ -302,15 +337,42 @@ export function NewSpaceFlow({
               multiline
               textAlignVertical="top"
             />
+
+            {/* 扣费确认(§8②):访谈开始前扣费,必须前置讲清、余额不足不允许进入。 */}
+            <View style={styles.chgCard}>
+              <ChgRow k="入学访谈 + 理解摘要 + 路径生成" v="含" />
+              <ChgRow k="合计消耗" v={`−${cost} 积分`} total />
+              <ChgRow k="当前余额" v={balance == null ? '…' : String(balance)} />
+              <ChgRow
+                k="完成后剩余"
+                v={balance == null ? '…' : String(Math.max(0, balance - cost))}
+              />
+            </View>
+            <Text style={styles.chgWarn}>
+              ⚠️ 积分在访谈开始前扣除。中途退出不退还——因为对话已经产生了成本。
+            </Text>
+            {error && <Text style={styles.errorText}>{error}</Text>}
+
             <Pressable
-              disabled={!initialInput.trim()}
+              disabled={!initialInput.trim() || charging || insufficient}
               style={[
                 styles.primaryBtn,
-                !initialInput.trim() && styles.btnDisabled,
+                (!initialInput.trim() || charging || insufficient) && styles.btnDisabled,
               ]}
               onPress={startInterview}>
-              <Text style={styles.primaryBtnText}>开始</Text>
+              <Text style={styles.primaryBtnText}>
+                {insufficient
+                  ? `积分不足(还差 ${cost - (balance ?? 0)})`
+                  : charging
+                    ? '扣费中…'
+                    : '确认并开始访谈'}
+              </Text>
             </Pressable>
+            {insufficient && (
+              <Text style={styles.chgOutlet}>
+                回首页签到,或在「我的 → 兑换激活码」充值后再来。
+              </Text>
+            )}
           </ScrollView>
         )}
 
@@ -531,6 +593,15 @@ function InferRow({ label, value }: { label: string; value: string }) {
   );
 }
 
+function ChgRow({ k, v, total }: { k: string; v: string; total?: boolean }) {
+  return (
+    <View style={styles.chgRow}>
+      <Text style={styles.chgK}>{k}</Text>
+      <Text style={[styles.chgV, total && styles.chgVTotal]}>{v}</Text>
+    </View>
+  );
+}
+
 function Bubble({ role, text }: { role: 'ai' | 'user'; text: string }) {
   const isUser = role === 'user';
   return (
@@ -585,6 +656,44 @@ const styles = StyleSheet.create({
   },
   primaryBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
   btnDisabled: { opacity: 0.4 },
+
+  // 扣费确认卡
+  chgCard: {
+    borderWidth: 1,
+    borderColor: C.line,
+    borderRadius: 14,
+    backgroundColor: '#F6F2EA',
+    paddingHorizontal: 14,
+    paddingVertical: 2,
+  },
+  chgRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(0,0,0,0.06)',
+  },
+  chgK: { fontSize: 13.5, color: C.inkSoft, flex: 1 },
+  chgV: { fontSize: 13.5, fontWeight: '700', color: C.ink },
+  chgVTotal: { color: C.accent, fontSize: 16 },
+  chgWarn: {
+    fontSize: 12.5,
+    lineHeight: 19,
+    color: '#8E3F35',
+    backgroundColor: 'rgba(192,88,75,0.10)',
+    borderWidth: 1,
+    borderColor: 'rgba(192,88,75,0.22)',
+    borderRadius: 12,
+    padding: 11,
+  },
+  chgOutlet: {
+    fontSize: 12.5,
+    lineHeight: 19,
+    color: C.inkSoft,
+    textAlign: 'center',
+    marginTop: -4,
+  },
 
   // 对话
   chatWrap: { flex: 1 },
